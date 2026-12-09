@@ -4,7 +4,7 @@ A voice-first AI assistant for Windows. Say **"Lyra"**, ask for something, and s
 open apps, control the PC, play music, find files, order food, drive desktop apps with
 computer use, and place phone calls from your own number.
 
-> Status: **Day 2 - tool registry.** Built one feature per day; see the roadmap below.
+> Status: **Day 3 - agent loop + terminal chat.** Built one feature per day; see the roadmap below.
 
 ## How it works
 
@@ -33,8 +33,12 @@ cd LYRA-AI
 npm install -g @anthropic-ai/claude-code
 claude                   # log in once with your Claude Pro account, then /exit
 uv sync
-uv run lyra
+uv run lyra              # health check
+uv run lyra chat         # talk to Lyra: try "open notepad"
 ```
+
+In chat, `/smart` switches to Sonnet for multi-step tasks, `/fast` back to Haiku, `exit` quits.
+Lyra can only use LYRA's own tools (Claude Code's built-in file and shell tools are switched off).
 
 Run the tests:
 

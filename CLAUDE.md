@@ -83,11 +83,13 @@ in-process custom tools (SDK MCP server) so the model calls them.
 - Day 1 (Dec 10) DONE: scaffold, config, health check, tests. Issue #1 closed.
 - Extra (Dec 10): issue/PR templates, roadmap issue generator, Python 3.12 pin.
 - Day 2 (Dec 11 plan, built Dec 10) DONE: tool registry + 12 tests + Pro-login docs. Closes #2.
-- **Next: Day 3 (issue #3)** - `lyra/brain/agent.py` on the Claude Agent SDK with the Pro login;
-  expose registry tools as SDK custom tools; first real tool `open_app` (`lyra/tools/apps.py`,
-  Windows: start menu name / `os.startfile` / known app map); terminal chat loop
-  (`uv run lyra chat`); routing Haiku by default. Done when typing "open notepad" opens
-  Notepad and Lyra replies. Respect CONFIRM/BLOCKED (raise -> ask user in terminal for now).
+- Day 3 (Dec 12 plan, built Dec 10) DONE: `brain/agent.py` (Agent SDK, registry tools as the
+  in-process `lyra` MCP server, built-in Claude Code tools off via `tools=[]`,
+  `setting_sources=[]`, `ANTHROPIC_API_KEY` popped from the env), `tools/apps.py` `open_app`
+  (known map -> PATH -> Start-menu shortcuts), `lyra/chat.py` (`uv run lyra chat`, `/smart`
+  `/fast`, CONFIRM tools ask yes/no in the terminal). Verified live: "open notepad" works. Closes #3.
+- **Next: Day 4 (issue #4)** - Piper text-to-speech: Lyra speaks every reply aloud
+  (`lyra/voice/tts.py`, hook into the chat loop's replies).
 
 ## 42-day plan (dates are targets; one issue each)
 
