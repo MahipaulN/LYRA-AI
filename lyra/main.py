@@ -40,7 +40,10 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "chat":
         from lyra.chat import chat
 
-        asyncio.run(chat(config, console))
+        try:
+            asyncio.run(chat(config, console))
+        except KeyboardInterrupt:  # Ctrl+C: leave quietly, no traceback
+            console.print(f"\nBye, {config.assistant.user_title}.")
     else:
         health(config, console)
 

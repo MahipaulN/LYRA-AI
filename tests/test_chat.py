@@ -56,3 +56,12 @@ def test_chat_command_dispatches(monkeypatch):
     monkeypatch.setattr("lyra.chat.chat", fake_chat)
     entry.main(["chat"])
     assert seen == ["Lyra"]
+
+
+def test_ctrl_c_exits_quietly(monkeypatch, capsys):
+    async def interrupted(config, console):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("lyra.chat.chat", interrupted)
+    entry.main(["chat"])
+    assert "Bye, Boss." in capsys.readouterr().out
