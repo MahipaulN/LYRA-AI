@@ -69,12 +69,18 @@ in-process custom tools (SDK MCP server) so the model calls them.
 ## Git workflow (important to Mahi: he wants a green, regular GitHub graph)
 
 - Author: `Mahipaul Naidu <69785252+MahipaulN@users.noreply.github.com>` (repo-local config).
-- **One feature per day, several small real commits per day** (feat, test, docs, refactor).
-  Never empty, fake or backdated commits.
+- **Three roadmap issues per real day** (decided Dec 10; was one), in issue order, each with
+  several small real commits (feat, test, docs, refactor). Never empty, fake or backdated commits.
 - Conventional commits: `feat(scope):`, `fix:`, `test:`, `docs:`, `chore:`, `refactor:`.
-- The main feature commit of each day ends with `Closes #<day issue number>`.
+- Each issue's main feature commit ends with `Closes #<issue number>` - but only when its
+  "done when" was actually verified. If it needs Mahi (mic, speakers, phone, a login, a
+  wake-word recording), build it with automated tests, push, leave the issue open, and list
+  it under "Needs Mahi" in the daily report.
 - Before committing: `uv run pytest` and `uv run ruff check .` must pass.
 - Push to `origin main` at the end of each day. Tag phase ends: v0.1.0 ... v1.0.0.
+- **Daily automation:** a local scheduled task (`lyra-daily-build`, 9:00 AM) builds the next
+  3 open issues, reviews the new code, and writes `reports/YYYY-MM-DD.md` (done, problems
+  found and fixed, needs Mahi, how to make LYRA better so far). Reports are committed.
 - `.venv` lives in the project folder on Windows (gitignored). Repo is inside OneDrive: if
   sync causes git/.venv trouble, suggest moving to `C:\Users\mahip\Projects\LYRA`.
 
@@ -88,10 +94,11 @@ in-process custom tools (SDK MCP server) so the model calls them.
   `setting_sources=[]`, `ANTHROPIC_API_KEY` popped from the env), `tools/apps.py` `open_app`
   (known map -> PATH -> Start-menu shortcuts), `lyra/chat.py` (`uv run lyra chat`, `/smart`
   `/fast`, CONFIRM tools ask yes/no in the terminal). Verified live: "open notepad" works. Closes #3.
-- **Next: Day 4 (issue #4)** - Piper text-to-speech: Lyra speaks every reply aloud
-  (`lyra/voice/tts.py`, hook into the chat loop's replies).
+- Dec 10 extra: Ctrl+C fix in `lyra chat`; switched to 3 issues/day + daily scheduled run;
+  first review report `reports/2026-12-10.md` (its "Fix first" list goes before new issues).
+- **Next (Dec 11 run): issues #4-#6** - Piper TTS, GPU speech-to-text, Silero VAD.
 
-## 42-day plan (dates are targets; one issue each)
+## 42-day plan (original dates; at 3 issues/day the real finish is about Dec 23)
 
 | Day | Date | Feature |
 | --- | --- | --- |
