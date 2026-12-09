@@ -1,0 +1,26 @@
+# LYRA configuration. Secrets go in .env, not here.
+assistant:
+  name: Lyra
+  wake_word: lyra
+  user_title: Boss
+
+models:
+  fast: claude-haiku-5-5
+  smart: claude-sonnet-5-5
+
+voice:
+  stt_model: small        # faster-whisper size: tiny | base | small | medium
+  stt_device: cuda        # cuda (RTX 3050) or cpu
+  tts_engine: piper
+
+safety:
+  allowed_folders:
+    - ~/Documents
+    - ~/Downloads
+    - ~/Desktop
+  confirm_tools:
+    - file_delete
+    - shutdown_restart
+    - run_shell
+    - send_email
+    - phone_call

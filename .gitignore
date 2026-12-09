@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Secrets and local data
+.env
+data/
+logs/
+*.db
+models/
+
+# Browser profile used by LYRA
+browser_profile/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

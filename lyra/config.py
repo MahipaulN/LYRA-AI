@@ -1,0 +1,63 @@
+"""Configuration: non-secret settings from config.yaml, secrets from .env / environment."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+from pydantic import BaseModel, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.yaml"
+
+
+class AssistantConfig(BaseModel):
+    name: str = "Lyra"
+    wake_word: str = "lyra"
+    user_title: str = "Boss"
+
+
+class ModelsConfig(BaseModel):
+    fast: str = "claude-haiku-5-5"
+    smart: str = "claude-sonnet-5-5"
+
+
+class VoiceConfig(BaseModel):
+    stt_model: str = "small"
+    stt_device: str = "cuda"
+    tts_engine: str = "piper"
+
+
+class SafetyConfig(BaseModel):
+    allowed_folders: list[str] = Field(default_factory=list)
+    confirm_tools: list[str] = Field(default_factory=list)
+
+    def resolved_folders(self) -> list[Path]:
+        return [Path(p).expanduser().resolve() for p in self.allowed_folders]
+
+
+class Secrets(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=PROJECT_ROOT / ".env", env_file_encoding="utf-8", extra="ignore"
+    )
+
+    anthropic_api_key: str | None = None
+    elevenlabs_api_key: str | None = None
+
+
+class Config(BaseModel):
+    assistant: AssistantConfig = Field(default_factory=AssistantConfig)
+    models: ModelsConfig = Field(default_factory=ModelsConfig)
+    voice: VoiceConfig = Field(default_factory=VoiceConfig)
+    safety: SafetyConfig = Field(default_factory=SafetyConfig)
+    secrets: Secrets = Field(default_factory=Secrets, exclude=True)
+
+
+def load_config(path: Path | str | None = None) -> Config:
+    """Load config.yaml (if present) and merge secrets from the environment."""
+    config_path = Path(path) if path else DEFAULT_CONFIG_PATH
+    data: dict = {}
+    if config_path.exists():
+        data = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    return Config(**data, secrets=Secrets())
