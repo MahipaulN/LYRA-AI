@@ -16,9 +16,9 @@ def main() -> None:
     console.print(f"Models: fast={config.models.fast}, smart={config.models.smart}")
     console.print(f"Speech-to-text: faster-whisper {config.voice.stt_model} on {config.voice.stt_device}")
     if config.secrets.anthropic_api_key:
-        console.print("[green]Anthropic API key found.[/]")
+        console.print("[yellow]ANTHROPIC_API_KEY is set - usage will be billed to the API, not your plan.[/]")
     else:
-        console.print("[yellow]No ANTHROPIC_API_KEY yet - copy .env.example to .env and add it.[/]")
+        console.print("[green]Using your Claude Pro login (no API key).[/]")
     console.print(f"Ready, {config.assistant.user_title}.")
 
 

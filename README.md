@@ -4,7 +4,7 @@ A voice-first AI assistant for Windows. Say **"Lyra"**, ask for something, and s
 open apps, control the PC, play music, find files, order food, drive desktop apps with
 computer use, and place phone calls from your own number.
 
-> Status: **Day 1 - project skeleton.** Built one feature per day; see the roadmap below.
+> Status: **Day 2 - tool registry.** Built one feature per day; see the roadmap below.
 
 ## How it works
 
@@ -17,20 +17,22 @@ Wake word -> Speech-to-text -> Agent (Claude tool use) -> Text-to-speech
 ```
 
 - **Voice:** openWakeWord, faster-whisper on the GPU, Silero VAD, Piper TTS
-- **Brain:** Claude API with tool use (Haiku for quick turns, Sonnet for multi-step tasks)
+- **Brain:** Claude via the Agent SDK on your Claude Pro login (Haiku for quick turns, Sonnet for multi-step tasks)
 - **Hands:** pywinauto / pyautogui, Playwright, Claude computer use
 - **Calls:** your own phone via Windows Phone Link + VB-Cable, dialed over ADB
 - **Memory:** SQLite + sqlite-vec
 
 ## Setup (Windows)
 
-Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), Git, NVIDIA driver (for GPU speech).
+Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), Git, Node.js, NVIDIA driver (for GPU speech),
+and a Claude Pro (or higher) subscription.
 
 ```powershell
 git clone https://github.com/MahipaulN/LYRA-AI.git
 cd LYRA-AI
+npm install -g @anthropic-ai/claude-code
+claude                   # log in once with your Claude Pro account, then /exit
 uv sync
-copy .env.example .env   # then add your ANTHROPIC_API_KEY
 uv run lyra
 ```
 
@@ -43,7 +45,34 @@ uv run pytest
 ## Configuration
 
 - `config.yaml` - assistant name, wake word, models, voice, safety rules
-- `.env` - API keys (never committed)
+- `.env` - optional keys (never committed). Leave `ANTHROPIC_API_KEY` unset so LYRA uses
+  your Pro login; if it is set, usage is billed to the API instead.
+
+## Adding a tool
+
+Every capability is a decorated function. The registry builds the schema from the type
+hints and docstring; `risk` decides whether LYRA acts straight away or asks first.
+
+```python
+from typing import Literal
+from lyra.brain.registry import tool
+
+@tool
+def open_app(name: str) -> str:
+    """Open a desktop application by name.
+
+    Args:
+        name: App name as the user said it, e.g. "spotify".
+    """
+    ...
+
+@tool(risk="confirm")          # LYRA reads it back and waits for "yes"
+def power(action: Literal["shutdown", "restart"]) -> str:
+    """Shut down or restart the PC."""
+    ...
+```
+
+Risk levels: `safe` runs immediately, `confirm` needs approval, `blocked` never runs.
 
 ## Roadmap
 
