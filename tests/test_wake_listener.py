@@ -49,9 +49,11 @@ class FakeStt:
     def __init__(self, *texts):
         self.texts = list(texts)
         self.heard_seconds: list[float] = []
+        self.prompts: list[str | None] = []
 
-    def transcribe(self, audio):
+    def transcribe(self, audio, prompt=None):
         self.heard_seconds.append(audio.size / 16000)
+        self.prompts.append(prompt)
         return Result(self.texts.pop(0))
 
 
@@ -90,6 +92,8 @@ def test_whisper_rejects_false_trigger_and_keeps_listening():
     )
     assert wake.request == "stop."
     assert ear.rejected == 1
+    assert ear.rejected_texts == ["Laura, come here."]
+    assert ear.stt.prompts == ["Lyra.", "Lyra."]  # wake checks prime Whisper with the name
 
 
 def test_stream_end_returns_none():

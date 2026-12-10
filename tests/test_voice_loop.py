@@ -10,6 +10,7 @@ from lyra.config import Config
 from lyra.voice.loop import (
     EarClosed,
     HeardRequest,
+    Rejected,
     Triggered,
     VoiceAssistant,
     Woke,
@@ -222,6 +223,15 @@ def test_bare_lyra_while_talking_interrupts_and_asks():
     assert "Yes, Boss?" in a.spoken
 
 
+def test_false_trigger_repeats_the_cut_sentence():
+    speaker = FakeSpeaker(seconds=0.4)
+    a = make(FakeBrain(["Here is your answer.", "And more."]), speaker)
+    asyncio.run(run_events(a, [wake("question"), 0.1, Triggered(), 0.05, Rejected("music"), 1.5]))
+    assert speaker.cut == ["Here is your answer."]
+    assert speaker.finished == ["Here is your answer.", "And more."]
+    assert a.brain.interrupts == 0
+
+
 def test_stop_while_idle_does_nothing():
     a = make()
     asyncio.run(run_events(a, [Triggered(), wake("stop"), 0.05]))
@@ -238,7 +248,7 @@ class ScriptedListener:
         self.heards = list(heards)
         self.skipped = 0
 
-    def wait_for_wake(self, blocks, on_trigger=None, stop=None):
+    def wait_for_wake(self, blocks, on_trigger=None, stop=None, on_reject=None):
         if not self.wakes:
             return None
         if on_trigger:

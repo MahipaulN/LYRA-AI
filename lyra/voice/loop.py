@@ -10,7 +10,8 @@ Two halves:
 
 Barge-in: the moment the wake-word detector fires, the brain cuts Lyra's speech.
 Once Whisper confirms "Lyra", the running turn is interrupted; "Lyra, stop" ends
-there, "Lyra, <something else>" starts the new request.
+there, "Lyra, <something else>" starts the new request. If Whisper says it wasn't
+"Lyra" after all, she repeats the sentence that was cut and carries on.
 
 All models load once at start-up and one Agent stays connected, so a request only
 costs end-of-speech + Whisper (~0.25 s) + the model + the first sentence of speech.
@@ -56,6 +57,13 @@ class Triggered:
 
 
 @dataclass
+class Rejected:
+    """The detector fired but Whisper heard something else."""
+
+    heard: str
+
+
+@dataclass
 class Woke:
     wake: Wake
 
@@ -70,7 +78,7 @@ class EarClosed:
     error: str | None = None
 
 
-Event = Triggered | Woke | HeardRequest | EarClosed
+Event = Triggered | Rejected | Woke | HeardRequest | EarClosed
 
 
 def ear_loop(
@@ -84,7 +92,12 @@ def ear_loop(
     error = None
     try:
         while not stop.is_set():
-            wake = listener.wait_for_wake(blocks, on_trigger=lambda: post(Triggered()), stop=stop)
+            wake = listener.wait_for_wake(
+                blocks,
+                on_trigger=lambda: post(Triggered()),
+                stop=stop,
+                on_reject=lambda text: post(Rejected(text)),
+            )
             if wake is None:
                 break
             prompt_done.clear()  # before the brain hears about it
@@ -137,6 +150,7 @@ class VoiceAssistant:
         self.console = console or Console()
         self.prompt_done = prompt_done or threading.Event()
         self._turn: asyncio.Task[None] | None = None
+        self._verdict: asyncio.Future[bool] | None = None  # after a trigger: real wake?
         self.spoken: list[str] = []  # everything said, for logs and tests
 
     @property
@@ -162,7 +176,12 @@ class VoiceAssistant:
     async def handle(self, event: Event) -> None:
         if isinstance(event, Triggered):
             self.speaker.stop()  # barge-in: cut speech now, ask questions later
+            if self._verdict is None or self._verdict.done():
+                self._verdict = asyncio.get_running_loop().create_future()
+        elif isinstance(event, Rejected):
+            self._settle(False)  # false alarm: the cut sentence is said again
         elif isinstance(event, Woke):
+            self._settle(True)
             await self.on_wake(event.wake)
         elif isinstance(event, HeardRequest):
             await self.on_heard(event.heard)
@@ -192,6 +211,21 @@ class VoiceAssistant:
             return
         self.start_turn(heard.text, heard.speech_end, heard.stt_seconds)
 
+    def _settle(self, real_wake: bool) -> None:
+        if self._verdict is not None and not self._verdict.done():
+            self._verdict.set_result(real_wake)
+
+    async def _was_false_alarm(self) -> bool:
+        """After speech was cut: wait for Whisper's verdict. True = carry on talking."""
+        verdict = self._verdict
+        if verdict is None:
+            return False
+        try:
+            real = await asyncio.wait_for(asyncio.shield(verdict), timeout=20.0)
+        except TimeoutError:
+            return False
+        return not real
+
     def start_turn(self, text: str, speech_end: float, stt_seconds: float) -> None:
         self.console.print(f"[bold cyan]you>[/] {text}")
         self._turn = asyncio.create_task(self._run_turn(text, speech_end, stt_seconds))
@@ -208,7 +242,8 @@ class VoiceAssistant:
                         f"{time.perf_counter() - speech_end:.2f} s after you stopped[/]"
                     )
                 self.console.print(f"[bold magenta]{name}>[/] {reply}")
-                await self.speak(reply)
+                if not await self.speak(reply) and await self._was_false_alarm():
+                    await self.speak(reply)  # cut off by a false trigger: say it again
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001  keep listening even if a turn blows up
@@ -217,6 +252,7 @@ class VoiceAssistant:
     async def cancel_turn(self) -> None:
         """Stop talking and stop the running task ("Lyra, stop" / a new request)."""
         self.speaker.stop()
+        self._settle(True)  # a turn waiting on a verdict must not repeat itself
         turn, self._turn = self._turn, None
         if turn is None or turn.done():
             return

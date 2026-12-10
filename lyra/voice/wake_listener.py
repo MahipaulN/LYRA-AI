@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from lyra.config import VoiceConfig
 
 RING_MS = 1500  # audio kept from before the detector fires ("Lyra" is ~0.5 s)
+WAKE_PROMPT = "Lyra."  # primes Whisper to spell the name right when checking a wake
 
 
 class Detector(Protocol):
@@ -46,7 +47,7 @@ class Vad(Protocol):
 
 
 class Stt(Protocol):
-    def transcribe(self, audio: np.ndarray): ...  # -> object with .text
+    def transcribe(self, audio: np.ndarray, *, prompt: str | None = None): ...  # -> .text
 
 
 @dataclass
@@ -73,13 +74,14 @@ class WakeListener:
         self.stt = stt
         self.endpoint = EndpointConfig.from_config(voice)
         self.rejected = 0  # detector fired but Whisper didn't hear "Lyra"
+        self.rejected_texts: list[str] = []  # what Whisper heard instead (for tuning)
         self._ring: deque[tuple[np.ndarray, float]] = deque(maxlen=RING_MS // CHUNK_MS)
 
-    def _transcribe(self, utt: Utterance) -> tuple[str, float]:
+    def _transcribe(self, utt: Utterance, prompt: str | None = None) -> tuple[str, float]:
         if not utt.has_speech:
             return "", 0.0
         start = time.perf_counter()
-        text = self.stt.transcribe(utt.audio).text.strip()
+        text = self.stt.transcribe(utt.audio, prompt=prompt).text.strip()
         return text, time.perf_counter() - start
 
     def _finish_utterance(
@@ -98,6 +100,7 @@ class WakeListener:
         blocks: Iterator[np.ndarray],
         on_trigger: Callable[[], None] | None = None,
         stop: threading.Event | None = None,
+        on_reject: Callable[[str], None] | None = None,
     ) -> Wake | None:
         """Block until someone says "Lyra". None if the stream ends or ``stop`` is set."""
         for block in blocks:
@@ -117,12 +120,15 @@ class WakeListener:
             self._ring.clear()
             utt = self._finish_utterance(blocks, endpointer)
             speech_end = time.perf_counter()
-            text, stt_s = self._transcribe(utt)
+            text, stt_s = self._transcribe(utt, WAKE_PROMPT)
             self.detector.reset()
             match = match_wake_word(text)
             if match.matched:
                 return Wake(score, text, match.rest, speech_end, stt_s)
             self.rejected += 1
+            self.rejected_texts.append(text)
+            if on_reject:
+                on_reject(text)
         return None
 
     def listen_request(self, blocks: Iterator[np.ndarray]) -> Heard:
