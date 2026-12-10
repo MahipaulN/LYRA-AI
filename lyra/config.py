@@ -35,6 +35,9 @@ class VoiceConfig(BaseModel):
     end_silence_ms: int = 700  # quiet this long after speaking = end of request
     max_utterance_s: float = 15.0
     no_speech_timeout_s: float = 8.0
+    wake_model: str | None = None  # default models/wakeword/lyra.npz
+    wake_threshold: float = 0.5  # detector score that counts as "Lyra" (Whisper then confirms)
+    wake_patience: int = 1  # consecutive 80 ms steps above the threshold
 
 
 class SafetyConfig(BaseModel):

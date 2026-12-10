@@ -20,6 +20,8 @@ voice:
   end_silence_ms: 700     # stop recording after this much quiet
   max_utterance_s: 15
   no_speech_timeout_s: 8
+  wake_threshold: 0.5     # lower = wakes more easily (Whisper still checks it was "Lyra")
+  wake_patience: 1        # 80 ms steps above the threshold before waking
 
 safety:
   allowed_folders:
