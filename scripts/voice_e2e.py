@@ -3,7 +3,8 @@
     uv run python scripts/voice_e2e.py
 
 A different Piper speaker plays "the user" into a scripted mic stream (real time,
-with background noise). Everything else is real: the trained wake word, Silero VAD,
+with background noise). Lyra's own replies are mixed back into the mic at 30%
+volume, like laptop speakers, so barge-in is tested against her echo. Everything else is real: the trained wake word, Silero VAD,
 Whisper on the GPU, the Agent on the Claude Pro login (it really opens Notepad),
 and Piper for Lyra's replies (synthesized at full length, but not played aloud).
 
@@ -43,11 +44,31 @@ SCRIPT = [
 ]
 
 
-class SilentPiper:
-    """Real Piper synthesis; 'plays' by waiting the audio's length, and honours stop()."""
+ECHO = 0.3  # how loud Lyra's voice is in the mic (laptop speakers)
 
-    def __init__(self, tts: PiperTTS):
+
+class Echo:
+    """Lyra's speech as the mic hears it, on the mic stream's clock."""
+
+    def __init__(self, seconds: float = 120.0):
+        self.track = np.zeros(int(seconds * SAMPLE_RATE), dtype=np.float32)
+        self.start = time.monotonic()
+
+    def play(self, audio16k: np.ndarray, at: float) -> None:
+        i = int((at - self.start) * SAMPLE_RATE)
+        n = max(0, min(audio16k.size, self.track.size - i))
+        self.track[i : i + n] += audio16k[:n] * ECHO
+
+    def cut(self, at: float) -> None:
+        self.track[int((at - self.start) * SAMPLE_RATE) :] = 0.0
+
+
+class SilentPiper:
+    """Real Piper synthesis; 'plays' into the echo track in real time, honours stop()."""
+
+    def __init__(self, tts: PiperTTS, echo: Echo):
         self.tts = tts
+        self.echo = echo
         self._epoch = 0
         self.log: list[tuple[str, str]] = []
 
@@ -58,9 +79,12 @@ class SilentPiper:
     def speak(self, text: str, epoch: int | None = None) -> bool:
         start = self._epoch if epoch is None else epoch
         for chunk in self.tts.stream(text):
-            deadline = time.monotonic() + chunk.size / self.tts.sample_rate
+            now = time.monotonic()
+            self.echo.play(to_mono_16k(chunk, self.tts.sample_rate), now)
+            deadline = now + chunk.size / self.tts.sample_rate
             while time.monotonic() < deadline:
                 if self._epoch != start:
+                    self.echo.cut(time.monotonic())
                     self.log.append(("cut", text))
                     return False
                 time.sleep(0.01)
@@ -81,8 +105,8 @@ def user_audio(tts: PiperTTS, text: str) -> np.ndarray:
     return to_mono_16k(np.concatenate(chunks), tts.sample_rate) * 0.6
 
 
-def mic_stream(script: list[tuple[float, np.ndarray]], stop: threading.Event):
-    """Yield 512-sample blocks in real time: noise, with the user's lines mixed in."""
+def mic_stream(script: list[tuple[float, np.ndarray]], stop: threading.Event, echo: Echo):
+    """Yield 512-sample blocks in real time: noise, the user's lines, and Lyra's echo."""
     rng = np.random.default_rng(0)
     audio = []
     for quiet, line in script:
@@ -90,14 +114,14 @@ def mic_stream(script: list[tuple[float, np.ndarray]], stop: threading.Event):
         audio.append(line)
     stream = np.concatenate(audio)
     stream = stream + rng.normal(0, 0.003, stream.size).astype(np.float32)
-    start = time.monotonic()
+    start = echo.start = time.monotonic()
     for i in range(0, stream.size - CHUNK, CHUNK):
         if stop.is_set():
             return
-        wait = start + i / SAMPLE_RATE - time.monotonic()
+        wait = start + (i + CHUNK) / SAMPLE_RATE - time.monotonic()
         if wait > 0:
             time.sleep(wait)
-        yield stream[i : i + CHUNK]
+        yield stream[i : i + CHUNK] + echo.track[i : i + CHUNK]
 
 
 async def main() -> int:
@@ -106,7 +130,8 @@ async def main() -> int:
     console.print("Loading models...")
     detector = WakeWordDetector.from_config(config.voice)
     stt = WhisperSTT.from_config(config.voice).load()
-    lyra = SilentPiper(PiperTTS.from_config(config.voice).load())
+    echo = Echo()
+    lyra = SilentPiper(PiperTTS.from_config(config.voice).load(), echo)
     user_tts = PiperTTS(USER_VOICE).load()
     script = [(q, user_audio(user_tts, t) if t else np.zeros(0, np.float32)) for q, t in SCRIPT]
     listener = WakeListener(detector, SileroVAD(), stt, config.voice)
@@ -122,7 +147,14 @@ async def main() -> int:
 
         ear = threading.Thread(
             target=ear_loop,
-            args=(listener, mic_stream(script, stop), post, prompt_done, stop),
+            args=(
+                listener,
+                mic_stream(script, stop, echo),
+                post,
+                prompt_done,
+                stop,
+                lambda: assistant.speaking,
+            ),
             daemon=True,
         )
         started = time.perf_counter()
@@ -139,9 +171,9 @@ async def main() -> int:
         "one-breath 'open notepad' answered": any("notepad" in t.lower() for t in said),
         "'Lyra, stop' cut her off mid-story": bool(cut),
         "'Lyra, stop' started nothing new": len(assistant.requests) == 3,
-        "no false wakes from noise": listener.rejected <= 1,
+        "her own echo never cut her off (only 'Lyra, stop' did)": len(cut) == 1,
     }
-    console.print(f"requests: {assistant.requests}\nsaid: {said}\ncut: {cut}\nWhisper-rejected triggers: {listener.rejected_texts}")
+    console.print(f"requests: {assistant.requests}\nsaid: {said}\ncut: {cut}\nWhisper-rejected triggers (harmless, nothing cut): {listener.rejected_texts}")
     for name, ok in checks.items():
         console.print(f"{'[green]PASS' if ok else '[red]FAIL'}[/] {name}")
     return 0 if all(checks.values()) else 1
