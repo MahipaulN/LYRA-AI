@@ -65,7 +65,12 @@ class PiperTTS:
         self.models_dir = Path(models_dir)
         self.length_scale = length_scale  # >1 slower, <1 faster; None = voice default
         self._voice: PiperVoice | None = None
-        self._stop = threading.Event()
+        # Every stop() bumps the epoch. speak() is cancelled when the epoch moves past the
+        # one it started with, so a stop() that lands just before speech begins still counts
+        # (take ``epoch`` before handing speak() to a thread), and a stop() while idle does
+        # not silence the next reply.
+        self._epoch = 0
+        self._lock = threading.Lock()
 
     @classmethod
     def from_config(cls, voice: VoiceConfig) -> PiperTTS:
@@ -131,15 +136,21 @@ class PiperTTS:
             wav.writeframes(audio.tobytes())
         return path
 
-    def speak(self, text: str) -> bool:
+    @property
+    def epoch(self) -> int:
+        """Current stop epoch; pass it to ``speak`` to make that call cancellable from now."""
+        return self._epoch
+
+    def speak(self, text: str, epoch: int | None = None) -> bool:
         """Say ``text`` out loud; blocks until done. Returns False if stopped early."""
         import sounddevice as sd
 
-        self._stop.clear()
+        start = self._epoch if epoch is None else epoch
+        stopped = lambda: self._epoch != start
         stream = None
         try:
             for audio in self.stream(text):
-                if self._stop.is_set():
+                if stopped():
                     return False
                 if stream is None:
                     stream = sd.OutputStream(samplerate=self.sample_rate, channels=1, dtype="int16")
@@ -147,18 +158,19 @@ class PiperTTS:
                 # Write in ~0.1 s blocks so stop() takes effect quickly.
                 block = self.sample_rate // 10
                 for i in range(0, len(audio), block):
-                    if self._stop.is_set():
+                    if stopped():
                         return False
                     stream.write(audio[i : i + block])
             return True
         finally:
             if stream is not None:
-                if self._stop.is_set():
+                if stopped():
                     stream.abort()
                 else:
                     stream.stop()
                 stream.close()
 
     def stop(self) -> None:
-        """Cut speech off (used later for "Lyra, stop" and barge-in)."""
-        self._stop.set()
+        """Cut off any speech in progress or already handed to ``speak``."""
+        with self._lock:
+            self._epoch += 1

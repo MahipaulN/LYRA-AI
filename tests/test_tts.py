@@ -180,6 +180,18 @@ def test_stop_cuts_speech_off(fake_tts, fake_sd):
     assert ("abort",) in fake_sd
 
 
+def test_stop_before_speech_starts_is_not_lost(fake_tts, fake_sd):
+    epoch = fake_tts.epoch  # caller snapshots, then hands speak() to a thread...
+    fake_tts.stop()  # ...and "Lyra, stop" lands before the thread runs
+    assert fake_tts.speak("One. Two.", epoch=epoch) is False
+    assert not [e for e in fake_sd if e[0] == "write"]
+
+
+def test_stop_while_idle_does_not_mute_next_reply(fake_tts, fake_sd):
+    fake_tts.stop()
+    assert fake_tts.speak("One.") is True
+
+
 def test_nothing_to_say_opens_no_stream(fake_tts, fake_sd):
     assert fake_tts.speak("   ") is True
     assert fake_sd == []
