@@ -24,12 +24,12 @@ class ModelsConfig(BaseModel):
 
 
 class VoiceConfig(BaseModel):
-    stt_model: str = "small"
+    stt_model: str = "medium"  # medium hears an Indian-accent "Lyra"; small often doesn't
     stt_device: str = "cuda"
     stt_language: str | None = "en"  # None = auto-detect (slower)
     tts_engine: str = "piper"
     tts_voice: str = "en_US-lessac-medium"  # any voice from rhasspy/piper-voices
-    tts_speed: float = 1.0  # 1.2 = 20% faster speech
+    tts_speed: float = 1.1  # 1.2 = 20% faster speech
     speak_replies: bool = True  # chat reads every reply aloud
     vad_threshold: float = 0.5  # Silero speech probability that counts as talking
     end_silence_ms: int = 700  # quiet this long after speaking = end of request
@@ -38,6 +38,7 @@ class VoiceConfig(BaseModel):
     wake_model: str | None = None  # default models/wakeword/lyra.npz
     wake_threshold: float = 0.5  # detector score that counts as "Lyra" (Whisper then confirms)
     wake_patience: int = 1  # consecutive 80 ms steps above the threshold
+    wake_threshold_speaking: float = 0.35  # while Lyra talks (Whisper checks before cutting)
 
 
 class SafetyConfig(BaseModel):

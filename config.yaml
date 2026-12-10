@@ -9,12 +9,12 @@ models:
   smart: claude-sonnet-5-5
 
 voice:
-  stt_model: small        # faster-whisper size: tiny | base | small | medium
+  stt_model: medium       # faster-whisper size: tiny | base | small | medium (medium hears 'Lyra' in your accent)
   stt_device: cuda        # cuda (RTX 3050) or cpu
   stt_language: en        # null = auto-detect (slower)
   tts_engine: piper
   tts_voice: en_US-lessac-medium   # Piper voice, downloaded to models/piper on first use
-  tts_speed: 1.0          # 1.2 = 20% faster
+  tts_speed: 1.1          # 1.2 = 20% faster
   speak_replies: true     # read every reply aloud (/mute in chat)
   vad_threshold: 0.5      # Silero VAD: higher = needs clearer speech to start
   end_silence_ms: 700     # stop recording after this much quiet
@@ -22,6 +22,7 @@ voice:
   no_speech_timeout_s: 8
   wake_threshold: 0.5     # lower = wakes more easily (Whisper still checks it was "Lyra")
   wake_patience: 1        # 80 ms steps above the threshold before waking
+  wake_threshold_speaking: 0.35  # while she talks; Whisper checks before cutting her off
 
 safety:
   allowed_folders:

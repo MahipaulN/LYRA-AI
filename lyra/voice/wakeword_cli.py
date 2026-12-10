@@ -87,7 +87,13 @@ def test_cmd(config: Config, console: Console) -> None:
     blocks = Microphone().blocks()
     try:
         while True:
-            wake = listener.wait_for_wake(blocks)
+            wake = listener.wait_for_wake(
+                blocks,
+                on_reject=lambda heard: console.print(
+                    f"[dim]  trigger (score {listener.detector.last_score:.2f}) but Whisper "
+                    f"heard {heard!r}: ignored[/]"
+                ),
+            )
             if wake is None:
                 break
             console.print(

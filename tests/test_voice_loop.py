@@ -250,7 +250,7 @@ class ScriptedListener:
         self.heards = list(heards)
         self.skipped = 0
 
-    def wait_for_wake(self, blocks, on_trigger=None, stop=None, on_reject=None):
+    def wait_for_wake(self, blocks, on_trigger=None, stop=None, on_reject=None, is_speaking=None):
         if not self.wakes:
             return None
         if on_trigger:
@@ -302,3 +302,33 @@ def test_voice_command_without_model_explains(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(wakeword, "DEFAULT_MODEL", tmp_path / "missing.npz")
     entry.main(["voice"])
     assert "wakeword train" in capsys.readouterr().out
+
+
+def test_speaking_flag_is_set_only_while_talking():
+    seen = []
+
+    class Watching(FakeSpeaker):
+        def speak(self, text, epoch=None):
+            seen.append(a.speaking)
+            return super().speak(text, epoch)
+
+    a = make(FakeBrain(["Hi."]), Watching())
+    asyncio.run(run_events(a, [wake("hello"), 0.1]))
+    assert seen == [True]
+    assert a.speaking is False
+
+
+def test_after_a_real_stop_no_further_sentence_starts():
+    """Streamed sentences queued behind the cut one must not be spoken, even briefly."""
+
+    class SlowStop(FakeBrain):
+        async def interrupt(self):
+            await asyncio.sleep(0.3)  # the SDK takes a moment to stop the stream
+            await super().interrupt()
+
+    brain = SlowStop(["One.", "Two.", "Three."])  # all available at once, like a stream
+    speaker = FakeSpeaker(seconds=0.5)
+    a = make(brain, speaker)
+    asyncio.run(run_events(a, [wake("count"), 0.1, Triggered(), wake("stop"), 1.0]))
+    assert a.spoken == ["One."]
+    assert speaker.cut == ["One."]

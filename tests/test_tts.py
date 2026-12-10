@@ -131,7 +131,7 @@ def test_to_wav(fake_tts, tmp_path):
 
 
 def test_speed_from_config():
-    assert PiperTTS.from_config(VoiceConfig()).length_scale is None
+    assert PiperTTS.from_config(VoiceConfig(tts_speed=1.0)).length_scale is None
     assert PiperTTS.from_config(VoiceConfig(tts_speed=1.25)).length_scale == pytest.approx(0.8)
 
 

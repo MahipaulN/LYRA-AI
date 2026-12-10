@@ -4,10 +4,15 @@ Runs synchronously on an iterator of 16 kHz float32 blocks (512 samples), so it
 can live in its own thread next to the async brain:
 
 - ``wait_for_wake``: VAD and the wake-word detector see every block; the last
-  ~1.5 s is kept. When the detector fires, ``on_trigger`` is called at once (so
-  speech can be cut immediately), the utterance is recorded until the user stops
-  talking (starting from the kept audio, so "Lyra" itself is included), and
-  Whisper must hear "Lyra" in it. "Lyra, open notepad" returns the request too.
+  ~1.5 s is kept. When the detector fires, the utterance is recorded until the
+  user stops talking (starting from the kept audio, so "Lyra" itself is
+  included), and Whisper must hear "Lyra" in it. "Lyra, open notepad" returns
+  the request too.
+- While Lyra is talking (``is_speaking``), her own voice reaches the mic, so a
+  trigger is checked first: 1.2 s more audio, then Whisper. Only a confirmed
+  "Lyra" cuts her off (``on_trigger``); "Lyra, stop" returns right there. A false
+  trigger on her voice therefore never interrupts her, which also lets the
+  detector be more sensitive while she talks (``wake_threshold_speaking``).
 - ``listen_request``: record one utterance (after "Yes, Boss?") and transcribe it.
 """
 
@@ -23,17 +28,21 @@ from typing import TYPE_CHECKING, Protocol
 import numpy as np
 
 from lyra.voice.vad import CHUNK_MS, EndpointConfig, Endpointer, EndReason, Utterance
-from lyra.voice.wakeword import match_wake_word
+from lyra.voice.wakeword import is_stop_command, match_wake_word
 
 if TYPE_CHECKING:
     from lyra.config import VoiceConfig
 
 RING_MS = 1500  # audio kept from before the detector fires ("Lyra" is ~0.5 s)
-WAKE_PROMPT = "Lyra."  # primes Whisper to spell the name right when checking a wake
+VERIFY_MS = 1200  # while Lyra talks: audio collected after a trigger before checking it
+# Primes Whisper with the name and the usual shape of a command. Tested on Mahi's own
+# recordings: Whisper medium heard "Lyra" in 19/20 with this, 0/20 with no prompt.
+WAKE_PROMPT = "Lyra, open Chrome. Lyra, stop. Hi Lyra."
 
 
 class Detector(Protocol):
     last_score: float
+    threshold: float
 
     def feed(self, block: np.ndarray) -> bool: ...
 
@@ -75,6 +84,8 @@ class WakeListener:
         self.endpoint = EndpointConfig.from_config(voice)
         self.rejected = 0  # detector fired but Whisper didn't hear "Lyra"
         self.rejected_texts: list[str] = []  # what Whisper heard instead (for tuning)
+        self.threshold = detector.threshold
+        self.speaking_threshold = voice.wake_threshold_speaking
         self._ring: deque[tuple[np.ndarray, float]] = deque(maxlen=RING_MS // CHUNK_MS)
 
     def _transcribe(self, utt: Utterance, prompt: str | None = None) -> tuple[str, float]:
@@ -95,29 +106,69 @@ class WakeListener:
                 break
         return endpointer.utterance(reason)
 
+    def _feed_for(
+        self, blocks: Iterator[np.ndarray], endpointer: Endpointer, ms: int
+    ) -> EndReason | None:
+        """Feed up to ``ms`` of audio; returns the end reason if the utterance ended."""
+        for _ in range(ms // CHUNK_MS):
+            block = next(blocks, None)
+            if block is None:
+                return EndReason.STREAM_ENDED
+            ended = endpointer.feed(block, self.vad(block))
+            if ended is not None:
+                return ended
+        return None
+
+    def _reject(self, text: str, on_reject: Callable[[str], None] | None) -> None:
+        self.rejected += 1
+        self.rejected_texts.append(text)
+        if on_reject:
+            on_reject(text)  # before reset, so detector.last_score is still the trigger's
+        self.detector.reset()
+
     def wait_for_wake(
         self,
         blocks: Iterator[np.ndarray],
         on_trigger: Callable[[], None] | None = None,
         stop: threading.Event | None = None,
         on_reject: Callable[[str], None] | None = None,
+        is_speaking: Callable[[], bool] | None = None,
     ) -> Wake | None:
         """Block until someone says "Lyra". None if the stream ends or ``stop`` is set."""
+        blocks = iter(blocks)
         for block in blocks:
             if stop is not None and stop.is_set():
                 return None
+            speaking = bool(is_speaking and is_speaking())
+            self.detector.threshold = self.speaking_threshold if speaking else self.threshold
             prob = self.vad(block)
             self._ring.append((block, prob))
             if not self.detector.feed(block):
                 continue
             score = self.detector.last_score
-            if on_trigger:
-                on_trigger()
             # "Lyra" is already said, so a short no-speech timeout is enough.
             endpointer = Endpointer(replace(self.endpoint, no_speech_timeout=1.0))
             for b, p in self._ring:
                 endpointer.feed(b, p)
             self._ring.clear()
+
+            if speaking:
+                # Check it really was "Lyra" before cutting her off.
+                ended = self._feed_for(blocks, endpointer, VERIFY_MS)
+                text, stt_s = self._transcribe(endpointer.utterance(EndReason.STREAM_ENDED), WAKE_PROMPT)
+                match = match_wake_word(text)
+                if not match.matched:
+                    self._reject(text, None)  # nothing was cut, so nothing to repeat
+                    continue
+                if on_trigger:
+                    on_trigger()
+                if ended is not None or not match.rest or is_stop_command(match.rest):
+                    self.detector.reset()  # "Lyra, stop" acts now, no waiting for silence
+                    return Wake(score, text, match.rest, time.perf_counter(), stt_s)
+                # A longer request ("Lyra, open notepad instead"): she's quiet now, let it end.
+            elif on_trigger:
+                on_trigger()
+
             utt = self._finish_utterance(blocks, endpointer)
             speech_end = time.perf_counter()
             text, stt_s = self._transcribe(utt, WAKE_PROMPT)
@@ -125,10 +176,7 @@ class WakeListener:
             match = match_wake_word(text)
             if match.matched:
                 return Wake(score, text, match.rest, speech_end, stt_s)
-            self.rejected += 1
-            self.rejected_texts.append(text)
-            if on_reject:
-                on_reject(text)
+            self._reject(text, on_reject)
         return None
 
     def listen_request(self, blocks: Iterator[np.ndarray]) -> Heard:

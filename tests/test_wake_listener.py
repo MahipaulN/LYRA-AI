@@ -5,7 +5,7 @@ import numpy as np
 
 from lyra.config import VoiceConfig
 from lyra.voice.vad import CHUNK, EndReason
-from lyra.voice.wake_listener import WakeListener
+from lyra.voice.wake_listener import WAKE_PROMPT, WakeListener
 
 # Blocks are tagged by their constant value:
 #   0.0 silence, 0.5 speech, 0.9 the detector fires on this block (also speech)
@@ -21,9 +21,12 @@ def blocks(*parts: tuple[float, int]):
 class FakeDetector:
     def __init__(self):
         self.last_score = 0.0
+        self.threshold = 0.5
+        self.thresholds: list[float] = []
         self.resets = 0
 
     def feed(self, block):
+        self.thresholds.append(self.threshold)
         fired = bool(block[0] == FIRE)
         self.last_score = 0.8 if fired else 0.1
         return fired
@@ -93,7 +96,7 @@ def test_whisper_rejects_false_trigger_and_keeps_listening():
     assert wake.request == "stop."
     assert ear.rejected == 1
     assert ear.rejected_texts == ["Laura, come here."]
-    assert ear.stt.prompts == ["Lyra.", "Lyra."]  # wake checks prime Whisper with the name
+    assert ear.stt.prompts == [WAKE_PROMPT, WAKE_PROMPT]  # wake checks prime Whisper
 
 
 def test_stream_end_returns_none():
@@ -139,3 +142,56 @@ def test_skip_until_discards_audio():
     ear.skip_until(gen, event)
     assert len(seen) == 21  # stopped on the block where the event was set
     assert ear.detector.resets == 1
+
+
+# --- while Lyra is talking (her voice is in the mic) ---------------------------------
+# 38 blocks = 1.2 s verify window
+
+
+def test_false_trigger_while_speaking_never_cuts_her_off():
+    ear = listener("It's sunny and warm today.", "Lyra, stop.")
+    cut = []
+    wake = ear.wait_for_wake(
+        blocks((SPEECH, 20), (FIRE, 1), (SPEECH, 60), (FIRE, 1), (SPEECH, 60)),
+        on_trigger=lambda: cut.append(1),
+        is_speaking=lambda: True,
+    )
+    assert ear.rejected_texts == ["It's sunny and warm today."]
+    assert cut == [1]  # only the real "Lyra, stop" cut her off
+    assert wake.request == "stop."
+
+
+def test_lyra_stop_while_speaking_returns_without_waiting_for_silence():
+    ear = listener("Sure, the weather is fine. Lyra, stop.")
+    stream = blocks((SPEECH, 20), (FIRE, 1), (SPEECH, 500))  # she keeps talking for 16 s
+    consumed = []
+
+    def counting():
+        for i, b in enumerate(stream):
+            consumed.append(i)
+            yield b
+
+    wake = ear.wait_for_wake(counting(), on_trigger=lambda: None, is_speaking=lambda: True)
+    assert wake.request == "stop."
+    assert len(consumed) < 21 + 40  # trigger + the 1.2 s check, not the whole 16 s
+
+
+def test_longer_barge_in_request_is_heard_to_the_end():
+    ear = listener("Lyra, open", "Lyra, open notepad instead.")
+    wake = ear.wait_for_wake(
+        blocks((SPEECH, 20), (FIRE, 1), (SPEECH, 60), (SIL, 20)),
+        on_trigger=lambda: None,
+        is_speaking=lambda: True,
+    )
+    assert wake.request == "open notepad instead."
+
+
+def test_detector_is_more_sensitive_while_she_talks():
+    ear = listener("Lyra.")
+    speaking = iter([True] * 5 + [False] * 1000)
+    ear.wait_for_wake(
+        blocks((SIL, 10), (SPEECH, 10), (FIRE, 1), (SIL, 20)), is_speaking=lambda: next(speaking)
+    )
+    th = ear.detector.thresholds
+    assert th[:5] == [0.35] * 5
+    assert th[5] == 0.5

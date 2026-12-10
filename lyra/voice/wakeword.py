@@ -61,6 +61,21 @@ def match_wake_word(text: str) -> WakeMatch:
     return WakeMatch(True, text[m.end() :].lstrip(" ,.!?;:-").strip())
 
 
+STOP_PHRASES = {
+    "stop", "stop it", "stop talking", "cancel", "cancel that", "never mind", "nevermind",
+    "be quiet", "quiet", "shut up", "enough", "that's enough", "thats enough", "pause",
+    "hold on", "wait", "ok stop", "okay stop", "no stop", "forget it", "leave it",
+    # How Whisper mishears a short "stop" said over Lyra's voice; never real requests alone.
+    "stuck", "stopped", "stops", "stock", "stomp", "stob", "stub", "top", "stoop",
+}  # fmt: skip
+
+
+def is_stop_command(text: str) -> bool:
+    """"stop", "never mind", ... (and how Whisper mishears a short "stop")."""
+    words = re.sub(r"[^\w\s']", " ", text.lower()).split()
+    return " ".join(words) in STOP_PHRASES
+
+
 class LyraClassifier:
     """Small MLP over openWakeWord embeddings, (N, 16, 96) -> P(wake word)."""
 

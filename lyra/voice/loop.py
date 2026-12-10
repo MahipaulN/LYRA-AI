@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import re
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
@@ -32,23 +31,10 @@ import numpy as np
 from rich.console import Console
 
 from lyra.voice.wake_listener import Heard, Wake, WakeListener
+from lyra.voice.wakeword import STOP_PHRASES, is_stop_command  # noqa: F401  re-exported
 
 if TYPE_CHECKING:
     from lyra.config import Config
-
-STOP_PHRASES = {
-    "stop", "stop it", "stop talking", "cancel", "cancel that", "never mind", "nevermind",
-    "be quiet", "quiet", "shut up", "enough", "that's enough", "thats enough", "pause",
-    "hold on", "wait", "ok stop", "okay stop", "no stop", "forget it", "leave it",
-    # How Whisper mishears a short "stop" said over Lyra's voice; never real requests alone.
-    "stuck", "stopped", "stops", "stock", "stomp", "stob", "stub", "top", "stoop",
-}  # fmt: skip
-
-
-def is_stop_command(text: str) -> bool:
-    words = re.sub(r"[^\w\s']", " ", text.lower()).split()
-    return " ".join(words) in STOP_PHRASES
-
 
 # --- events from the ear ---------------------------------------------------------
 
@@ -89,6 +75,7 @@ def ear_loop(
     post: Callable[[Event], None],
     prompt_done: threading.Event,
     stop: threading.Event,
+    is_speaking: Callable[[], bool] | None = None,
 ) -> None:
     """Runs in its own thread until ``stop`` is set or the mic stream ends."""
     error = None
@@ -99,6 +86,7 @@ def ear_loop(
                 on_trigger=lambda: post(Triggered()),
                 stop=stop,
                 on_reject=lambda text: post(Rejected(text)),
+                is_speaking=is_speaking,
             )
             if wake is None:
                 break
@@ -155,6 +143,7 @@ class VoiceAssistant:
         self._verdict: asyncio.Future[bool] | None = None  # after a trigger: real wake?
         self.spoken: list[str] = []  # everything said, for logs and tests
         self.requests: list[str] = []  # every request handed to the brain
+        self.speaking = False  # read by the ear thread (barge-in checks before cutting)
 
     @property
     def busy(self) -> bool:
@@ -163,7 +152,11 @@ class VoiceAssistant:
     async def speak(self, text: str) -> bool:
         epoch = self.speaker.epoch  # a stop() from now on cancels this
         self.spoken.append(text)
-        return await asyncio.to_thread(self.speaker.speak, text, epoch)
+        self.speaking = True
+        try:
+            return await asyncio.to_thread(self.speaker.speak, text, epoch)
+        finally:
+            self.speaking = False
 
     async def run(self, events: asyncio.Queue[Event]) -> str | None:
         """Handle ear events until the ear closes. Returns the ear's error, if any."""
@@ -237,8 +230,13 @@ class VoiceAssistant:
     async def _run_turn(self, text: str, speech_end: float, stt_seconds: float) -> None:
         name = self.config.assistant.name.lower()
         first = True
+        silenced = False  # cut off by a real wake / stop: say nothing more this turn
         try:
             async for reply in self.brain.ask(text):
+                # Keep reading the stream to its end even when silenced, so nothing from
+                # this turn is left queued for the next request.
+                if silenced:
+                    continue
                 if first:
                     first = False
                     self.console.print(
@@ -246,8 +244,11 @@ class VoiceAssistant:
                         f"{time.perf_counter() - speech_end:.2f} s after you stopped[/]"
                     )
                 self.console.print(f"[bold magenta]{name}>[/] {reply}")
-                if not await self.speak(reply) and await self._was_false_alarm():
-                    await self.speak(reply)  # cut off by a false trigger: say it again
+                if not await self.speak(reply):
+                    if await self._was_false_alarm():
+                        await self.speak(reply)  # cut off by a false trigger: say it again
+                    else:
+                        silenced = True
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001  keep listening even if a turn blows up
@@ -303,7 +304,7 @@ async def run_voice(config: Config, console: Console | None = None) -> None:
 
         ear = threading.Thread(
             target=ear_loop,
-            args=(listener, Microphone().blocks(), post, prompt_done, stop),
+            args=(listener, Microphone().blocks(), post, prompt_done, stop, lambda: assistant.speaking),
             name="lyra-ear",
             daemon=True,
         )
