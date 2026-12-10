@@ -445,6 +445,9 @@ async def run_voice(
         asyncio.to_thread(lambda: WhisperSTT.from_config(voice).load()),
     )
     listener = WakeListener(detector, SileroVAD(), stt, voice)
+    from lyra.tools.apps import warm_up
+
+    threading.Thread(target=warm_up, name="lyra-warm-apps", daemon=True).start()
 
     loop = asyncio.get_running_loop()
     events: asyncio.Queue[Event] = asyncio.Queue()
