@@ -52,8 +52,13 @@ Speech-to-text runs faster-whisper (`small`) on the NVIDIA GPU. CUDA libraries c
 GPU fails Lyra falls back to the CPU. The model downloads to `models/whisper/` on first use.
 
 ```powershell
-uv run lyra listen                # speak, and Lyra prints what she heard
+uv run lyra listen                # speak; recording stops when you stop talking
+uv run lyra listen --seconds 5    # fixed-length recording instead
 ```
+
+End of speech is detected with Silero VAD (the ONNX model bundled with faster-whisper, so no
+PyTorch): 700 ms of quiet after you speak ends the request. Tune `voice.end_silence_ms` and
+`voice.vad_threshold` in `config.yaml` if she cuts you off or waits too long.
 Lyra can only use LYRA's own tools (Claude Code's built-in file and shell tools are switched off).
 
 Run the tests:
