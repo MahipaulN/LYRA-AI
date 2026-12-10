@@ -31,6 +31,10 @@ class VoiceConfig(BaseModel):
     tts_voice: str = "en_US-lessac-medium"  # any voice from rhasspy/piper-voices
     tts_speed: float = 1.0  # 1.2 = 20% faster speech
     speak_replies: bool = True  # chat reads every reply aloud
+    vad_threshold: float = 0.5  # Silero speech probability that counts as talking
+    end_silence_ms: int = 700  # quiet this long after speaking = end of request
+    max_utterance_s: float = 15.0
+    no_speech_timeout_s: float = 8.0
 
 
 class SafetyConfig(BaseModel):

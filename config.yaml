@@ -16,6 +16,10 @@ voice:
   tts_voice: en_US-lessac-medium   # Piper voice, downloaded to models/piper on first use
   tts_speed: 1.0          # 1.2 = 20% faster
   speak_replies: true     # read every reply aloud (/mute in chat)
+  vad_threshold: 0.5      # Silero VAD: higher = needs clearer speech to start
+  end_silence_ms: 700     # stop recording after this much quiet
+  max_utterance_s: 15
+  no_speech_timeout_s: 8
 
 safety:
   allowed_folders:
