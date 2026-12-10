@@ -64,16 +64,21 @@ def _start_menu_dirs() -> list[Path]:
     return dirs
 
 
-def find_shortcut(name: str, dirs: list[Path] | None = None) -> Path | None:
-    """Best Start-menu shortcut for ``name``: exact stem match, then prefix, then contains."""
-    shortcuts = [
-        p
-        for d in (dirs if dirs is not None else _start_menu_dirs())
+_SHORTCUT_EXTS = (".lnk", ".url", ".appref-ms")
+_shortcut_cache: dict[tuple[Path, ...], list[tuple[str, Path]]] = {}
+
+
+def _scan_shortcuts(dirs: list[Path]) -> list[tuple[str, Path]]:
+    return [
+        (_normalize(p.stem), p)
+        for d in dirs
         if d.is_dir()
         for p in d.rglob("*")
-        if p.suffix.lower() in (".lnk", ".url", ".appref-ms")
+        if p.suffix.lower() in _SHORTCUT_EXTS
     ]
-    stems = [(_normalize(p.stem), p) for p in shortcuts]
+
+
+def _match(name: str, stems: list[tuple[str, Path]]) -> Path | None:
     for match in (
         lambda s: s == name,
         lambda s: s.startswith(name),
@@ -83,6 +88,27 @@ def find_shortcut(name: str, dirs: list[Path] | None = None) -> Path | None:
         if hits:
             return hits[0]
     return None
+
+
+def clear_shortcut_cache() -> None:
+    _shortcut_cache.clear()
+
+
+def find_shortcut(name: str, dirs: list[Path] | None = None) -> Path | None:
+    """Best Start-menu shortcut for ``name``: exact stem match, then prefix, then contains.
+
+    The Start-menu scan is cached; on a miss it is redone once so newly installed
+    apps are still found.
+    """
+    key = tuple(dirs if dirs is not None else _start_menu_dirs())
+    cached = key in _shortcut_cache
+    if not cached:
+        _shortcut_cache[key] = _scan_shortcuts(list(key))
+    hit = _match(name, _shortcut_cache[key])
+    if hit is None and cached:
+        _shortcut_cache[key] = _scan_shortcuts(list(key))
+        hit = _match(name, _shortcut_cache[key])
+    return hit
 
 
 def _launch(target: str) -> None:

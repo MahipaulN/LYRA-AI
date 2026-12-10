@@ -13,6 +13,13 @@ def launched(monkeypatch) -> list[str]:
     return calls
 
 
+@pytest.fixture(autouse=True)
+def _fresh_cache():
+    apps.clear_shortcut_cache()
+    yield
+    apps.clear_shortcut_cache()
+
+
 @pytest.fixture
 def start_menu(tmp_path: Path, monkeypatch) -> Path:
     progs = tmp_path / "Programs"
@@ -73,3 +80,18 @@ def test_path_executables_not_launched(launched, start_menu, monkeypatch):
     with pytest.raises(apps.AppNotFoundError):
         apps.open_app("shutdown")
     assert launched == []
+
+
+def test_shortcut_scan_is_cached(start_menu, monkeypatch):
+    scans: list[int] = []
+    real = apps._scan_shortcuts
+    monkeypatch.setattr(apps, "_scan_shortcuts", lambda d: scans.append(1) or real(d))
+    apps.find_shortcut("spotify")
+    apps.find_shortcut("discord")
+    assert len(scans) == 1
+
+
+def test_shortcut_cache_refreshes_on_miss(start_menu):
+    assert apps.find_shortcut("obs") is None
+    (start_menu / "OBS Studio.lnk").write_text("")
+    assert apps.find_shortcut("obs").name == "OBS Studio.lnk"
