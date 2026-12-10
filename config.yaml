@@ -12,6 +12,9 @@ voice:
   stt_model: small        # faster-whisper size: tiny | base | small | medium
   stt_device: cuda        # cuda (RTX 3050) or cpu
   tts_engine: piper
+  tts_voice: en_US-lessac-medium   # Piper voice, downloaded to models/piper on first use
+  tts_speed: 1.0          # 1.2 = 20% faster
+  speak_replies: true     # read every reply aloud (/mute in chat)
 
 safety:
   allowed_folders:

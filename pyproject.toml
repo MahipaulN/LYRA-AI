@@ -7,10 +7,13 @@ requires-python = ">=3.12"
 authors = [{ name = "MahipaulN" }]
 dependencies = [
     "claude-agent-sdk>=0.2.190",
+    "numpy>=2.5.5",
+    "piper-tts>=1.9.0",
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
     "pyyaml>=6.0",
     "rich>=13.7",
+    "sounddevice>=0.5.6",
 ]
 
 [project.scripts]

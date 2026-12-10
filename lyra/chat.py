@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any
+from typing import Any, Protocol
 
 from rich.console import Console
 
@@ -13,7 +13,33 @@ from lyra.brain.registry import ToolSpec
 from lyra.config import Config
 
 EXIT_WORDS = {"exit", "quit", "bye", "/exit", "/quit"}
-HELP = "Type a request. /smart = Sonnet, /fast = Haiku, exit = quit."
+HELP = "Type a request. /smart = Sonnet, /fast = Haiku, /mute /unmute = voice, exit = quit."
+
+
+class Speaker(Protocol):
+    def speak(self, text: str) -> bool: ...
+
+
+def make_speaker(config: Config, console: Console) -> Speaker | None:
+    """Piper voice for replies, or None if speaking is off or the voice can't load."""
+    if not config.voice.speak_replies:
+        return None
+    try:
+        from lyra.voice.tts import PiperTTS
+
+        return PiperTTS.from_config(config.voice).load()
+    except Exception as e:  # noqa: BLE001  any failure (offline, no device) -> text only
+        console.print(f"[yellow]Voice off ({e}). Replies will be text only.[/]")
+        return None
+
+
+async def say(speaker: Speaker | None, text: str, console: Console) -> None:
+    if speaker is None:
+        return
+    try:
+        await asyncio.to_thread(speaker.speak, text)
+    except Exception as e:  # noqa: BLE001  e.g. audio device unplugged mid-chat
+        console.print(f"[yellow](couldn't speak: {e})[/]")
 
 
 def is_yes(reply: str) -> bool:
@@ -30,9 +56,14 @@ def make_confirm(console: Console):
     return confirm
 
 
-async def chat(config: Config, console: Console | None = None) -> None:
+async def chat(
+    config: Config, console: Console | None = None, speaker: Speaker | None = None
+) -> None:
     console = console or Console()
     name = config.assistant.name
+    if speaker is None:
+        speaker = await asyncio.to_thread(make_speaker, config, console)
+    muted = False
     console.print(f"[bold magenta]{name}[/] chat. {HELP}")
     async with Agent(config, confirm=make_confirm(console)) as agent:
         while True:
@@ -51,6 +82,12 @@ async def chat(config: Config, console: Console | None = None) -> None:
             if text == "/help":
                 console.print(HELP)
                 continue
+            if text in ("/mute", "/unmute"):
+                muted = text == "/mute"
+                console.print(f"[dim]voice {'off' if muted else 'on'}[/]")
+                continue
             async for reply in agent.ask(text):
                 console.print(f"[bold magenta]{name.lower()}>[/] {reply}")
+                if not muted:
+                    await say(speaker, reply, console)
     console.print(f"Bye, {config.assistant.user_title}.")
