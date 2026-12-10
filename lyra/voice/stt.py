@@ -94,6 +94,8 @@ class WhisperSTT:
         return cls(voice.stt_model, voice.stt_device, voice.stt_language)
 
     def _load(self, device: str) -> WhisperModel:
+        # Windows without Developer Mode can't symlink the HF cache; that's fine, just noisy.
+        os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
         from faster_whisper import WhisperModel
 
         compute = "float16" if device == "cuda" else "int8"

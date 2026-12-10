@@ -224,6 +224,9 @@ class RecordingSpeaker:
         self.said.append(text)
         return True
 
+    def stop(self):
+        pass
+
 
 def run_chat(inputs, speaker, monkeypatch):
     monkeypatch.setattr(chat_mod, "Agent", FakeAgent)
@@ -249,9 +252,37 @@ def test_chat_survives_speaker_errors(monkeypatch):
         def speak(self, text):
             raise OSError("no audio device")
 
+        def stop(self):
+            pass
+
     console = run_chat(["hi"], Broken(), monkeypatch)
     assert any("reply to hi" in p for p in console.printed)
     assert any("couldn't speak" in p for p in console.printed)
+
+
+def test_cancel_stops_speech():
+    import threading
+
+    started, stopped = threading.Event(), threading.Event()
+
+    class Slow:
+        def speak(self, text):
+            started.set()
+            stopped.wait(5)
+            return False
+
+        def stop(self):
+            stopped.set()
+
+    async def main():
+        task = asyncio.create_task(chat_mod.say(Slow(), "long reply", FakeConsole([])))
+        await asyncio.to_thread(started.wait, 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(main())
+    assert stopped.is_set()
 
 
 def test_make_speaker_off_when_disabled():

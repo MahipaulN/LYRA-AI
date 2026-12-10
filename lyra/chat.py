@@ -19,6 +19,8 @@ HELP = "Type a request. /smart = Sonnet, /fast = Haiku, /mute /unmute = voice, e
 class Speaker(Protocol):
     def speak(self, text: str) -> bool: ...
 
+    def stop(self) -> None: ...
+
 
 def make_speaker(config: Config, console: Console) -> Speaker | None:
     """Piper voice for replies, or None if speaking is off or the voice can't load."""
@@ -38,6 +40,9 @@ async def say(speaker: Speaker | None, text: str, console: Console) -> None:
         return
     try:
         await asyncio.to_thread(speaker.speak, text)
+    except asyncio.CancelledError:  # Ctrl+C: don't keep talking in the background
+        speaker.stop()
+        raise
     except Exception as e:  # noqa: BLE001  e.g. audio device unplugged mid-chat
         console.print(f"[yellow](couldn't speak: {e})[/]")
 
