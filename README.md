@@ -46,6 +46,14 @@ from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices) with `v
 uv run lyra say "Good morning, Boss"            # hear the voice
 uv run lyra say "Testing" --wav test.wav         # save it instead
 ```
+
+Speech-to-text runs faster-whisper (`small`) on the NVIDIA GPU. CUDA libraries come from the
+`nvidia-cublas-cu12` / `nvidia-cudnn-cu12` wheels, so no CUDA Toolkit install is needed; if the
+GPU fails Lyra falls back to the CPU. The model downloads to `models/whisper/` on first use.
+
+```powershell
+uv run lyra listen                # speak, and Lyra prints what she heard
+```
 Lyra can only use LYRA's own tools (Claude Code's built-in file and shell tools are switched off).
 
 Run the tests:
