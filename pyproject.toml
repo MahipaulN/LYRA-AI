@@ -11,6 +11,7 @@ dependencies = [
     "numpy>=2.5.5",
     "nvidia-cublas-cu12>=12.4,<12.9 ; sys_platform == 'win32'",
     "nvidia-cudnn-cu12>=9.1,<10 ; sys_platform == 'win32'",
+    "openwakeword>=0.4,<0.5",  # 0.5+ needs tflite-runtime (no Windows wheel)
     "piper-tts>=1.9.0",
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
