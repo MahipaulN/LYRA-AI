@@ -101,8 +101,8 @@ def resolve_app(name: str) -> str:
         raise AppNotFoundError("no app name given")
     if key in KNOWN_APPS:
         return KNOWN_APPS[key]
-    if shutil.which(key):
-        return key
+    # No PATH fallback on purpose: "open regedit" or "open shutdown" must not launch
+    # arbitrary executables. Installed apps come from the map or Start-menu shortcuts.
     shortcut = find_shortcut(key)
     if shortcut:
         return str(shortcut)

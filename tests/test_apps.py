@@ -65,3 +65,11 @@ def test_unknown_app_raises(launched, start_menu):
 def test_empty_name_raises(launched):
     with pytest.raises(apps.AppNotFoundError):
         apps.open_app("  !! ")
+
+
+def test_path_executables_not_launched(launched, start_menu, monkeypatch):
+    """Something on PATH but not in the map or Start menu must not open."""
+    monkeypatch.setattr(apps.shutil, "which", lambda name: f"C:/Windows/{name}.exe")
+    with pytest.raises(apps.AppNotFoundError):
+        apps.open_app("shutdown")
+    assert launched == []
