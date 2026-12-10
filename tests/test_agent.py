@@ -114,6 +114,7 @@ def test_options_lock_down_claude_code(reg):
     opts = agent.build_options(config, reg, agent.deny_all)
     assert opts.tools == []
     assert opts.setting_sources == []
+    assert opts.strict_mcp_config is True  # no claude.ai connectors
     assert opts.model == config.models.fast
     assert set(opts.mcp_servers) == {"lyra"}
     assert "mcp__lyra__echo" in opts.allowed_tools
@@ -136,3 +137,57 @@ def test_ensure_pro_login_removes_api_key(monkeypatch):
     assert agent.ensure_pro_login() is True
     assert agent.ensure_pro_login() is False
     assert "ANTHROPIC_API_KEY" not in os.environ
+
+
+# --- streaming replies sentence by sentence ---------------------------------------
+
+from claude_agent_sdk import AssistantMessage, StreamEvent, TextBlock
+
+
+def delta(text: str) -> StreamEvent:
+    return StreamEvent(
+        uuid="u",
+        session_id="s",
+        event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": text}},
+    )
+
+
+def stop_event() -> StreamEvent:
+    return StreamEvent(uuid="u", session_id="s", event={"type": "content_block_stop"})
+
+
+def assistant(text: str) -> AssistantMessage:
+    return AssistantMessage(content=[TextBlock(text)], model="m")
+
+
+def test_pop_sentences_keeps_partial_tail():
+    done, rest = agent.pop_sentences("Notepad is open, Boss. Chrome is next. And then")
+    assert done == ["Notepad is open, Boss.", "Chrome is next."]
+    assert rest == "And then"
+
+
+def test_pop_sentences_ignores_decimals_and_short_fragments():
+    done, rest = agent.pop_sentences("It is 2.5 degrees. Hi. Mr. Smith called today. ")
+    assert done == ["It is 2.5 degrees.", "Hi. Mr. Smith called today."]
+    assert rest == ""
+
+
+def test_sentence_stream_yields_each_sentence_once():
+    s = agent.SentenceStream()
+    out = []
+    for piece in ["The moon gr", "ew lonely. One ", "evening it sang", " to the sea."]:
+        out += s.feed(delta(piece))
+    out += s.feed(stop_event())
+    out += s.feed(assistant("The moon grew lonely. One evening it sang to the sea."))
+    assert out == ["The moon grew lonely.", "One evening it sang to the sea."]
+
+
+def test_sentence_stream_falls_back_to_full_message():
+    s = agent.SentenceStream()
+    assert s.feed(assistant("Notepad is open, Boss.")) == ["Notepad is open, Boss."]
+
+
+def test_options_stream_and_skip_thinking(reg):
+    opts = agent.build_options(load_config(), reg, agent.deny_all)
+    assert opts.include_partial_messages is True
+    assert opts.thinking == {"type": "disabled"}
