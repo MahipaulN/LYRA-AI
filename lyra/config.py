@@ -41,6 +41,14 @@ class VoiceConfig(BaseModel):
     wake_threshold_speaking: float = 0.35  # while Lyra talks (Whisper checks before cutting)
 
 
+class UiConfig(BaseModel):
+    enabled: bool = True  # tray icon + transcript overlay in voice mode
+    push_to_talk: str = "<ctrl>+<alt>+space"  # talk without the wake word (pynput syntax)
+    stop_hotkey: str = "<ctrl>+<alt>+x"  # stop talking / cancel the task
+    typed_input: bool = True  # type requests in the terminal while voice mode runs
+    latency_log: str | None = "logs/latency.jsonl"  # one line per request; None = off
+
+
 class SafetyConfig(BaseModel):
     allowed_folders: list[str] = Field(default_factory=list)
     confirm_tools: list[str] = Field(default_factory=list)
@@ -62,6 +70,7 @@ class Config(BaseModel):
     assistant: AssistantConfig = Field(default_factory=AssistantConfig)
     models: ModelsConfig = Field(default_factory=ModelsConfig)
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
+    ui: UiConfig = Field(default_factory=UiConfig)
     safety: SafetyConfig = Field(default_factory=SafetyConfig)
     secrets: Secrets = Field(default_factory=Secrets, exclude=True)
 

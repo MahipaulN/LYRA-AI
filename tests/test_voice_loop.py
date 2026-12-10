@@ -250,7 +250,7 @@ class ScriptedListener:
         self.heards = list(heards)
         self.skipped = 0
 
-    def wait_for_wake(self, blocks, on_trigger=None, stop=None, on_reject=None, is_speaking=None):
+    def wait_for_wake(self, blocks, on_trigger=None, **kwargs):
         if not self.wakes:
             return None
         if on_trigger:
@@ -300,7 +300,7 @@ def test_voice_command_without_model_explains(monkeypatch, capsys, tmp_path):
     from lyra.voice import wakeword
 
     monkeypatch.setattr(wakeword, "DEFAULT_MODEL", tmp_path / "missing.npz")
-    entry.main(["voice"])
+    entry.main(["voice", "--no-ui"])
     assert "wakeword train" in capsys.readouterr().out
 
 

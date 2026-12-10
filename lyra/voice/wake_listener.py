@@ -133,12 +133,17 @@ class WakeListener:
         stop: threading.Event | None = None,
         on_reject: Callable[[str], None] | None = None,
         is_speaking: Callable[[], bool] | None = None,
+        paused: Callable[[], bool] | None = None,
     ) -> Wake | None:
         """Block until someone says "Lyra". None if the stream ends or ``stop`` is set."""
         blocks = iter(blocks)
         for block in blocks:
             if stop is not None and stop.is_set():
                 return None
+            if paused is not None and paused():
+                self.vad(block)  # keep the VAD's state flowing; no wake word while paused
+                self._ring.clear()
+                continue
             speaking = bool(is_speaking and is_speaking())
             self.detector.threshold = self.speaking_threshold if speaking else self.threshold
             prob = self.vad(block)

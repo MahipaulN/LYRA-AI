@@ -36,7 +36,8 @@ def health(config: Config, console: Console) -> None:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="lyra", description="LYRA voice assistant")
     sub = parser.add_subparsers(dest="command")
-    sub.add_parser("voice", help="voice mode: say 'Lyra', then your request")
+    voice_p = sub.add_parser("voice", help="voice mode: say 'Lyra', then your request")
+    voice_p.add_argument("--no-ui", action="store_true", help="no tray icon or overlay")
     sub.add_parser("chat", help="type to Lyra in the terminal")
     say_p = sub.add_parser("say", help="speak text with Lyra's voice")
     say_p.add_argument("text", nargs="+")
@@ -58,6 +59,8 @@ def main(argv: list[str] | None = None) -> None:
     console = Console()
     config = load_config()
     if args.command == "voice":
+        if args.no_ui:
+            config.ui.enabled = False
         voice(config, console)
     elif args.command == "chat":
         from lyra.chat import chat
@@ -87,12 +90,23 @@ def voice(config: Config, console: Console) -> None:
     from lyra.voice.loop import run_voice
     from lyra.voice.wakeword import WakeModelMissingError
 
+    error: BaseException | None = None
     try:
-        asyncio.run(run_voice(config, console))
+        if config.ui.enabled:
+            from lyra.ui.app import run_with_ui
+
+            error = run_with_ui(config, console)
+        else:
+            asyncio.run(run_voice(config, console))
     except WakeModelMissingError as e:
-        console.print(f"[yellow]{e}[/]")
+        error = e
     except KeyboardInterrupt:
-        console.print(f"\nBye, {config.assistant.user_title}.")
+        pass
+    if isinstance(error, WakeModelMissingError):
+        console.print(f"[yellow]{error}[/]")
+    elif error is not None and not isinstance(error, KeyboardInterrupt):
+        console.print(f"[red]Voice mode stopped: {error}[/]")
+    console.print(f"Bye, {config.assistant.user_title}.")
 
 
 def listen(config: Config, seconds: float | None, console: Console) -> None:
