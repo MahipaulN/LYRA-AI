@@ -66,6 +66,7 @@ class Wake:
     request: str  # what came after "Lyra" ("" for a bare "Lyra")
     speech_end: float  # perf_counter() when the user stopped talking
     stt_seconds: float
+    push_to_talk: bool = False  # the hotkey, not the wake word: the request comes next
 
 
 @dataclass
@@ -74,6 +75,10 @@ class Heard:
     reason: EndReason
     speech_end: float
     stt_seconds: float
+
+
+class _PushToTalk(Exception):
+    """The hotkey was pressed in the middle of recording something else."""
 
 
 class WakeListener:
@@ -87,6 +92,11 @@ class WakeListener:
         self.threshold = detector.threshold
         self.speaking_threshold = voice.wake_threshold_speaking
         self._ring: deque[tuple[np.ndarray, float]] = deque(maxlen=RING_MS // CHUNK_MS)
+        self._ptt: threading.Event | None = None  # checked inside recordings too
+
+    def _check_ptt(self) -> None:
+        if self._ptt is not None and self._ptt.is_set():
+            raise _PushToTalk
 
     def _transcribe(self, utt: Utterance, prompt: str | None = None) -> tuple[str, float]:
         if not utt.has_speech:
@@ -100,6 +110,7 @@ class WakeListener:
     ) -> Utterance:
         reason = EndReason.STREAM_ENDED
         for block in blocks:
+            self._check_ptt()
             ended = endpointer.feed(block, self.vad(block))
             if ended is not None:
                 reason = ended
@@ -111,6 +122,7 @@ class WakeListener:
     ) -> EndReason | None:
         """Feed up to ``ms`` of audio; returns the end reason if the utterance ended."""
         for _ in range(ms // CHUNK_MS):
+            self._check_ptt()
             block = next(blocks, None)
             if block is None:
                 return EndReason.STREAM_ENDED
@@ -134,12 +146,31 @@ class WakeListener:
         on_reject: Callable[[str], None] | None = None,
         is_speaking: Callable[[], bool] | None = None,
         paused: Callable[[], bool] | None = None,
+        push_to_talk: threading.Event | None = None,
     ) -> Wake | None:
         """Block until someone says "Lyra". None if the stream ends or ``stop`` is set."""
+        self._ptt = push_to_talk
+        try:
+            return self._wait(blocks, on_trigger, stop, on_reject, is_speaking, paused)
+        except _PushToTalk:
+            # Pressed while recording something else: drop that, the user wants to talk now.
+            return self._push_to_talk_wake()
+        finally:
+            self._ptt = None
+
+    def _push_to_talk_wake(self) -> Wake:
+        if self._ptt is not None:
+            self._ptt.clear()
+        self._ring.clear()
+        self.detector.reset()
+        return Wake(1.0, "", "", time.perf_counter(), 0.0, push_to_talk=True)
+
+    def _wait(self, blocks, on_trigger, stop, on_reject, is_speaking, paused) -> Wake | None:
         blocks = iter(blocks)
         for block in blocks:
             if stop is not None and stop.is_set():
                 return None
+            self._check_ptt()
             if paused is not None and paused():
                 self.vad(block)  # keep the VAD's state flowing; no wake word while paused
                 self._ring.clear()

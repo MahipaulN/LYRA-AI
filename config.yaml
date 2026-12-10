@@ -26,7 +26,7 @@ voice:
 
 ui:
   enabled: true                   # tray icon + transcript overlay (uv run lyra voice --no-ui to skip)
-  push_to_talk: <ctrl>+<alt>+space  # talk without saying "Lyra"
+  push_to_talk: <ctrl>+<alt>+<space> # talk without saying "Lyra"
   stop_hotkey: <ctrl>+<alt>+x       # stop talking / cancel what she's doing
   typed_input: true               # you can also type requests in the terminal
   latency_log: logs/latency.jsonl # timings for every request

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import threading
+import time
 import wave
 from collections.abc import Iterator
 from pathlib import Path
@@ -71,6 +72,7 @@ class PiperTTS:
         # not silence the next reply.
         self._epoch = 0
         self._lock = threading.Lock()
+        self.last_audio_start: float | None = None
 
     @classmethod
     def from_config(cls, voice: VoiceConfig) -> PiperTTS:
@@ -155,6 +157,7 @@ class PiperTTS:
                 if stream is None:
                     stream = sd.OutputStream(samplerate=self.sample_rate, channels=1, dtype="int16")
                     stream.start()
+                    self.last_audio_start = time.perf_counter()  # for the latency log
                 # Write in ~0.1 s blocks so stop() takes effect quickly.
                 block = self.sample_rate // 10
                 for i in range(0, len(audio), block):
@@ -174,3 +177,20 @@ class PiperTTS:
         """Cut off any speech in progress or already handed to ``speak``."""
         with self._lock:
             self._epoch += 1
+
+
+def chime_audio(rate: int = 22050) -> np.ndarray:
+    """Two short rising tones (~0.18 s): "I'm listening" for push-to-talk."""
+    out = []
+    for freq in (660.0, 880.0):
+        t = np.arange(int(rate * 0.08)) / rate
+        tone = np.sin(2 * np.pi * freq * t) * np.hanning(t.size) * 0.25
+        out += [tone, np.zeros(int(rate * 0.01))]
+    return (np.concatenate(out) * 32767).astype(np.int16)
+
+
+def chime() -> None:
+    """Play the listening chime without blocking."""
+    import sounddevice as sd
+
+    sd.play(chime_audio(), 22050)

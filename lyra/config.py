@@ -43,7 +43,7 @@ class VoiceConfig(BaseModel):
 
 class UiConfig(BaseModel):
     enabled: bool = True  # tray icon + transcript overlay in voice mode
-    push_to_talk: str = "<ctrl>+<alt>+space"  # talk without the wake word (pynput syntax)
+    push_to_talk: str = "<ctrl>+<alt>+<space>"  # talk without the wake word (pynput syntax)
     stop_hotkey: str = "<ctrl>+<alt>+x"  # stop talking / cancel the task
     typed_input: bool = True  # type requests in the terminal while voice mode runs
     latency_log: str | None = "logs/latency.jsonl"  # one line per request; None = off

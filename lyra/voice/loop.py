@@ -31,6 +31,7 @@ import numpy as np
 from rich.console import Console
 
 from lyra.ui.status import NullUi, Status, UiSink
+from lyra.voice.latency import LatencyLog, TurnTiming
 from lyra.voice.wake_listener import Heard, Wake, WakeListener
 from lyra.voice.wakeword import STOP_PHRASES, is_stop_command  # noqa: F401  re-exported
 
@@ -86,6 +87,7 @@ def ear_loop(
     stop: threading.Event,
     is_speaking: Callable[[], bool] | None = None,
     paused: Callable[[], bool] | None = None,
+    push_to_talk: threading.Event | None = None,
 ) -> None:
     """Runs in its own thread until ``stop`` is set or the mic stream ends."""
     error = None
@@ -98,6 +100,7 @@ def ear_loop(
                 on_reject=lambda text: post(Rejected(text)),
                 is_speaking=is_speaking,
                 paused=paused,
+                push_to_talk=push_to_talk,
             )
             if wake is None:
                 break
@@ -145,8 +148,13 @@ class VoiceAssistant:
         console: Console | None = None,
         prompt_done: threading.Event | None = None,
         ui: UiSink | None = None,
+        chime: Callable[[], None] | None = None,
+        latency: LatencyLog | None = None,
     ) -> None:
         self.brain = brain
+        self.chime = chime or (lambda: None)
+        self.latency = latency or LatencyLog(None)
+        self._next_source = "follow_up"  # what the next HeardRequest came from
         self.ui = ui or NullUi()
         self.paused = False  # wake word off (tray); read by the ear thread
         self.speaker = speaker
@@ -206,7 +214,17 @@ class VoiceAssistant:
             await self.on_command(event)
 
     async def on_command(self, command: Command) -> None:
-        if command.kind == "stop":
+        if command.kind == "type":
+            text = str(command.value or "").strip()
+            if not text:
+                return
+            if self.busy:
+                await self.cancel_turn()
+            if is_stop_command(text):
+                self.idle()
+                return
+            self.start_turn(text, time.perf_counter(), 0.0, "typed")
+        elif command.kind == "stop":
             await self.cancel_turn()
             self.idle()
         elif command.kind == "pause":
@@ -219,6 +237,13 @@ class VoiceAssistant:
         self.console.print(f"[dim]heard: {wake.heard}[/]")
         if self.busy:
             await self.cancel_turn()
+        if wake.push_to_talk:
+            self._next_source = "push_to_talk"
+            self.chime()  # quicker than "Yes, Boss?"
+            self.prompt_done.set()
+            self.ui.set_status(Status.LISTENING)
+            return
+        self._next_source = "follow_up"
         if not wake.request:
             try:
                 await self.speak(f"Yes, {title}?")
@@ -231,7 +256,7 @@ class VoiceAssistant:
             self.ui.add_line("info", "Stopped.")
             self.idle()
             return
-        self.start_turn(wake.request, wake.speech_end, wake.stt_seconds)
+        self.start_turn(wake.request, wake.speech_end, wake.stt_seconds, "wake")
 
     async def on_heard(self, heard: Heard) -> None:
         if not heard.text:
@@ -242,7 +267,7 @@ class VoiceAssistant:
         if is_stop_command(heard.text):
             self.idle()
             return
-        self.start_turn(heard.text, heard.speech_end, heard.stt_seconds)
+        self.start_turn(heard.text, heard.speech_end, heard.stt_seconds, self._next_source)
 
     def _settle(self, real_wake: bool) -> None:
         if self._verdict is not None and not self._verdict.done():
@@ -259,14 +284,17 @@ class VoiceAssistant:
             return False
         return not real
 
-    def start_turn(self, text: str, speech_end: float, stt_seconds: float) -> None:
+    def start_turn(
+        self, text: str, speech_end: float, stt_seconds: float, source: str = "wake"
+    ) -> None:
         self.console.print(f"[bold cyan]you>[/] {text}")
         self.ui.add_line("you", text)
         self.ui.set_status(Status.THINKING)
         self.requests.append(text)
-        self._turn = asyncio.create_task(self._run_turn(text, speech_end, stt_seconds))
+        timing = TurnTiming(source, text, stt_seconds)
+        self._turn = asyncio.create_task(self._run_turn(text, speech_end, timing))
 
-    async def _run_turn(self, text: str, speech_end: float, stt_seconds: float) -> None:
+    async def _run_turn(self, text: str, speech_end: float, timing: TurnTiming) -> None:
         name = self.config.assistant.name.lower()
         first = True
         silenced = False  # cut off by a real wake / stop: say nothing more this turn
@@ -276,15 +304,27 @@ class VoiceAssistant:
                 # this turn is left queued for the next request.
                 if silenced:
                     continue
-                if first:
-                    first = False
-                    self.console.print(
-                        f"[dim]latency: speech-to-text {stt_seconds:.2f} s, first reply "
-                        f"{time.perf_counter() - speech_end:.2f} s after you stopped[/]"
-                    )
+                if timing.first_reply_s is None:
+                    timing.first_reply_s = time.perf_counter() - speech_end
                 self.console.print(f"[bold magenta]{name}>[/] {reply}")
                 self.ui.add_line("lyra", reply)
-                if not await self.speak(reply):
+                said = await self.speak(reply)
+                if first:
+                    first = False
+                    started = getattr(self.speaker, "last_audio_start", None)
+                    if isinstance(started, float) and started >= speech_end:
+                        timing.first_audio_s = started - speech_end
+                    self.console.print(
+                        f"[dim]latency: speech-to-text {timing.stt_s:.2f} s, first reply "
+                        f"{timing.first_reply_s:.2f} s"
+                        + (
+                            f", voice {timing.first_audio_s:.2f} s"
+                            if timing.first_audio_s is not None
+                            else ""
+                        )
+                        + " after you stopped[/]"
+                    )
+                if not said:
                     if await self._was_false_alarm():
                         await self.speak(reply)  # cut off by a false trigger: say it again
                     else:
@@ -297,6 +337,8 @@ class VoiceAssistant:
             self.console.print(f"[red]turn failed: {e}[/]")
             self.ui.add_line("info", f"Something went wrong: {e}")
         finally:
+            timing.total_s = time.perf_counter() - speech_end
+            self.latency.write(timing)
             if self._turn is asyncio.current_task() or self._turn is None:
                 self.idle()
 
@@ -320,6 +362,60 @@ class VoiceAssistant:
 # --- wiring ------------------------------------------------------------------------
 
 
+class TerminalInput:
+    """Owns the terminal's stdin in voice mode.
+
+    A typed line answers a pending yes/no confirmation if there is one; otherwise
+    it becomes a typed request (``Command("type")``). One reader for both, so a
+    "yes" is never taken as a new request.
+    """
+
+    def __init__(self, post: Callable[[Event], None], loop: asyncio.AbstractEventLoop) -> None:
+        self.post = post
+        self.loop = loop
+        self._pending: asyncio.Future[str] | None = None
+        self.thread = threading.Thread(target=self._read, name="lyra-stdin", daemon=True)
+
+    def start(self) -> TerminalInput:
+        self.thread.start()
+        return self
+
+    def _read(self) -> None:
+        import sys
+
+        for line in sys.stdin:
+            self.loop.call_soon_threadsafe(self.handle, line.rstrip("\r\n"))
+
+    def handle(self, line: str) -> None:  # event-loop thread
+        pending, self._pending = self._pending, None
+        if pending is not None and not pending.done():
+            pending.set_result(line)
+        elif line.strip():
+            self.post(Command("type", line.strip()))
+
+    async def ask(self, console: Console, question: str, timeout: float = 60.0) -> str:
+        console.print(question, end=" ")
+        self._pending = self.loop.create_future()
+        try:
+            return await asyncio.wait_for(self._pending, timeout)
+        except TimeoutError:
+            console.print("[dim](no answer; not done)[/]")
+            return ""
+
+    def confirm_fn(self, console: Console):
+        """Agent confirm callback that reads the answer through this reader."""
+        import json
+
+        from lyra.chat import is_yes
+
+        async def confirm(spec, arguments) -> bool:
+            args = json.dumps(arguments, ensure_ascii=False)
+            console.print(f"[yellow]Lyra wants to run[/] [bold]{spec.name}[/] {args}")
+            return is_yes(await self.ask(console, "[yellow]Go ahead? (yes/no)[/]"))
+
+        return confirm
+
+
 async def run_voice(
     config: Config,
     console: Console | None = None,
@@ -331,10 +427,12 @@ async def run_voice(
     ``ui`` gets status and transcript updates; ``on_ready`` receives a thread-safe
     ``post`` for sending ``Command`` events (tray, hotkeys) once everything is up.
     """
-    from lyra.brain.agent import Agent
-    from lyra.chat import make_confirm
+    import sys
+
+    from lyra.brain.agent import Agent, deny_all
+    from lyra.ui.hotkeys import Hotkeys
     from lyra.voice.stt import Microphone, WhisperSTT
-    from lyra.voice.tts import PiperTTS
+    from lyra.voice.tts import PiperTTS, chime
     from lyra.voice.vad import SileroVAD
     from lyra.voice.wakeword import WakeWordDetector
 
@@ -348,14 +446,26 @@ async def run_voice(
     )
     listener = WakeListener(detector, SileroVAD(), stt, voice)
 
-    async with Agent(config, confirm=make_confirm(console)) as agent:
-        loop = asyncio.get_running_loop()
-        events: asyncio.Queue[Event] = asyncio.Queue()
-        prompt_done, stop = threading.Event(), threading.Event()
-        assistant = VoiceAssistant(agent, tts, config, console, prompt_done, ui)
+    loop = asyncio.get_running_loop()
+    events: asyncio.Queue[Event] = asyncio.Queue()
 
-        def post(event: Event) -> None:
-            loop.call_soon_threadsafe(events.put_nowait, event)
+    def post(event: Event) -> None:
+        loop.call_soon_threadsafe(events.put_nowait, event)
+
+    terminal = TerminalInput(post, loop) if config.ui.typed_input and sys.stdin.isatty() else None
+    confirm = terminal.confirm_fn(console) if terminal else deny_all
+    async with Agent(config, confirm=confirm) as agent:
+        prompt_done, stop, ptt = threading.Event(), threading.Event(), threading.Event()
+        assistant = VoiceAssistant(
+            agent,
+            tts,
+            config,
+            console,
+            prompt_done,
+            ui,
+            chime=chime,
+            latency=LatencyLog(config.ui.latency_log),
+        )
 
         ear = threading.Thread(
             target=ear_loop,
@@ -367,15 +477,27 @@ async def run_voice(
                 stop,
                 lambda: assistant.speaking,
                 lambda: assistant.paused,
+                ptt,
             ),
             name="lyra-ear",
             daemon=True,
         )
         ear.start()
+        hotkeys = Hotkeys(
+            {
+                config.ui.push_to_talk: ptt.set,
+                config.ui.stop_hotkey: lambda: post(Command("stop")),
+            }
+        ).start()
+        if terminal:
+            terminal.start()
         title = config.assistant.user_title
         console.print(
             f"[bold magenta]{config.assistant.name}[/] is listening on {stt.device}. "
-            f"Say [bold]Lyra[/]. 'Lyra, stop' interrupts her. Ctrl+C quits."
+            f"Say [bold]Lyra[/] or press [bold]{config.ui.push_to_talk}[/]; "
+            f"[bold]{config.ui.stop_hotkey}[/] or 'Lyra, stop' interrupts her."
+            + (" You can also type a request here and press Enter." if terminal else "")
+            + " Ctrl+C quits."
         )
         if on_ready:
             on_ready(post)
@@ -386,5 +508,6 @@ async def run_voice(
                 console.print(f"[red]Microphone stopped: {error}[/]")
         finally:
             stop.set()
+            hotkeys.stop()
             tts.stop()
             await asyncio.to_thread(ear.join, 2.0)

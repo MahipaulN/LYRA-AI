@@ -6,6 +6,7 @@
     uv run lyra say ...  speak a sentence with Lyra's voice (--wav FILE to save it)
     uv run lyra listen   record until you stop talking, then print what was heard
     uv run lyra wakeword train | record | test   the "Lyra" wake word
+    uv run lyra latency  how fast she has been answering (logs/latency.jsonl)
 """
 
 from __future__ import annotations
@@ -54,6 +55,7 @@ def main(argv: list[str] | None = None) -> None:
     record_p = wake_sub.add_parser("record", help="record yourself saying 'Lyra'")
     record_p.add_argument("--count", type=int, default=20)
     wake_sub.add_parser("test", help="say 'Lyra' and see if she wakes")
+    sub.add_parser("latency", help="summary of response times from the latency log")
     args = parser.parse_args(argv)
 
     console = Console()
@@ -73,6 +75,8 @@ def main(argv: list[str] | None = None) -> None:
         say(config, " ".join(args.text), args.wav, console)
     elif args.command == "listen":
         listen(config, args.seconds, console)
+    elif args.command == "latency":
+        latency(config, console)
     elif args.command == "wakeword":
         from lyra.voice import wakeword_cli
 
@@ -107,6 +111,26 @@ def voice(config: Config, console: Console) -> None:
     elif error is not None and not isinstance(error, KeyboardInterrupt):
         console.print(f"[red]Voice mode stopped: {error}[/]")
     console.print(f"Bye, {config.assistant.user_title}.")
+
+
+def latency(config: Config, console: Console) -> None:
+    from lyra.voice.latency import LatencyLog, summarize
+
+    rows = LatencyLog(config.ui.latency_log).read()
+    if not rows:
+        console.print("No requests logged yet. Use [bold]uv run lyra voice[/] first.")
+        return
+    labels = {
+        "stt_s": "speech-to-text",
+        "first_reply_s": "first reply",
+        "first_audio_s": "voice starts",
+        "total_s": "turn done",
+    }
+    console.print(f"Last {min(len(rows), 50)} of {len(rows)} requests (seconds after you stop):")
+    for key, stats in summarize(rows).items():
+        console.print(
+            f"  {labels[key]:<15} median {stats['median']:.2f}  p90 {stats['p90']:.2f}  (n={stats['n']})"
+        )
 
 
 def listen(config: Config, seconds: float | None, console: Console) -> None:
