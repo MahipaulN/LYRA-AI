@@ -3,6 +3,7 @@
     uv run lyra          health check
     uv run lyra chat     talk to Lyra in the terminal
     uv run lyra say ...  speak a sentence with Lyra's voice (--wav FILE to save it)
+    uv run lyra listen   record from the mic and print what was heard
 """
 
 from __future__ import annotations
@@ -37,6 +38,8 @@ def main(argv: list[str] | None = None) -> None:
     say_p = sub.add_parser("say", help="speak text with Lyra's voice")
     say_p.add_argument("text", nargs="+")
     say_p.add_argument("--wav", help="save to this WAV file instead of playing")
+    listen_p = sub.add_parser("listen", help="record from the mic and transcribe it")
+    listen_p.add_argument("--seconds", type=float, default=5.0, help="how long to record")
     args = parser.parse_args(argv)
 
     console = Console()
@@ -50,8 +53,22 @@ def main(argv: list[str] | None = None) -> None:
             console.print(f"\nBye, {config.assistant.user_title}.")
     elif args.command == "say":
         say(config, " ".join(args.text), args.wav, console)
+    elif args.command == "listen":
+        listen(config, args.seconds, console)
     else:
         health(config, console)
+
+
+def listen(config: Config, seconds: float, console: Console) -> None:
+    from lyra.voice.stt import Microphone, WhisperSTT
+
+    console.print(f"Loading faster-whisper {config.voice.stt_model}...")
+    stt = WhisperSTT.from_config(config.voice).load()
+    console.print(f"[bold]Speak now[/] ({seconds:g} s)...")
+    audio = Microphone().record(seconds)
+    result = stt.transcribe(audio)
+    console.print(f"Heard: [cyan]{result.text or '(nothing)'}[/]")
+    console.print(f"[dim]{result.seconds:.2f} s on {stt.device}[/]")
 
 
 def say(config: Config, text: str, wav: str | None, console: Console) -> None:

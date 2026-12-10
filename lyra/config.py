@@ -26,6 +26,7 @@ class ModelsConfig(BaseModel):
 class VoiceConfig(BaseModel):
     stt_model: str = "small"
     stt_device: str = "cuda"
+    stt_language: str | None = "en"  # None = auto-detect (slower)
     tts_engine: str = "piper"
     tts_voice: str = "en_US-lessac-medium"  # any voice from rhasspy/piper-voices
     tts_speed: float = 1.0  # 1.2 = 20% faster speech
