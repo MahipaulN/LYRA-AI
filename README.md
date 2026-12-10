@@ -4,8 +4,8 @@ A voice-first AI assistant for Windows. Say **"Lyra"**, ask for something, and s
 open apps, control the PC, play music, find files, order food, drive desktop apps with
 computer use, and place phone calls from your own number.
 
-> Status: **Day 6 - Lyra talks (Piper), listens on the GPU (faster-whisper) and knows when you've
-> stopped talking (Silero VAD).** Wake word and the full voice loop are next; see the roadmap below.
+> Status: **Day 9 - voice mode.** Say "Lyra", ask, and she answers out loud; "Lyra, stop"
+> interrupts her. Tray icon and push-to-talk are next; see the roadmap below.
 
 ## How it works
 
@@ -35,8 +35,32 @@ npm install -g @anthropic-ai/claude-code
 claude                   # log in once with your Claude Pro account, then /exit
 uv sync
 uv run lyra              # health check
-uv run lyra chat         # talk to Lyra: try "open notepad"
+uv run lyra wakeword train   # once: train the "Lyra" wake word (~15 min, CPU)
+uv run lyra voice        # say "Lyra", then e.g. "open notepad"
+uv run lyra chat         # or type to her instead
 ```
+
+### Voice mode
+
+`uv run lyra voice` loads everything once and keeps listening:
+
+- "Lyra" -> "Yes, Boss?" -> your request -> she answers aloud.
+- "Lyra, open notepad" in one breath works too.
+- "Lyra, stop" while she is talking cuts her off and cancels what she was doing;
+  "Lyra, <something else>" replaces it with the new request.
+
+The wake word is openWakeWord's speech features plus a small "Lyra" classifier trained on
+your laptop from Piper speech (~1000 synthetic speakers, look-alike words and Lyra's own voice
+as negatives). Every wake is double-checked by Whisper, so a false trigger costs nothing.
+Synthetic voices have no Indian accent, so record your own and retrain once:
+
+```powershell
+uv run lyra wakeword record      # say "Lyra" 20 times
+uv run lyra wakeword train       # retrain with your recordings
+uv run lyra wakeword test        # see scores and wakes live
+```
+
+Tune `voice.wake_threshold` (lower wakes more easily) in `config.yaml`.
 
 In chat, `/smart` switches to Sonnet for multi-step tasks, `/fast` back to Haiku, `exit` quits.
 Lyra reads every reply aloud with Piper (`/mute` and `/unmute` toggle it). The voice
