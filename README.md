@@ -4,7 +4,8 @@ A voice-first AI assistant for Windows. Say **"Lyra"**, ask for something, and s
 open apps, control the PC, play music, find files, order food, drive desktop apps with
 computer use, and place phone calls from your own number.
 
-> Status: **Day 3 - agent loop + terminal chat.** Built one feature per day; see the roadmap below.
+> Status: **Day 6 - Lyra talks (Piper), listens on the GPU (faster-whisper) and knows when you've
+> stopped talking (Silero VAD).** Wake word and the full voice loop are next; see the roadmap below.
 
 ## How it works
 

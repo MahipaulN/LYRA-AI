@@ -96,7 +96,18 @@ in-process custom tools (SDK MCP server) so the model calls them.
   `/fast`, CONFIRM tools ask yes/no in the terminal). Verified live: "open notepad" works. Closes #3.
 - Dec 10 extra: Ctrl+C fix in `lyra chat`; switched to 3 issues/day + daily scheduled run;
   first review report `reports/2026-12-10.md` (its "Fix first" list goes before new issues).
-- **Next (Dec 11 run): issues #4-#6** - Piper TTS, GPU speech-to-text, Silero VAD.
+- Dec 10 scheduled run DONE: fix-first items (no PATH fallback in `open_app`, cached Start-menu
+  scan, dropped `anthropic`), then:
+  - #4 `voice/tts.py` PiperTTS (en_US-lessac-medium in `models/piper`, per-sentence streaming,
+    `stop()`), chat speaks replies (`/mute`), `uv run lyra say`. Closed.
+  - #5 `voice/stt.py` WhisperSTT (faster-whisper small, float16 on CUDA; cuBLAS/cuDNN from the
+    `nvidia-*-cu12` wheels, DLL dirs added at load; CPU int8 fallback), `Microphone`,
+    `uv run lyra listen`. 0.21-0.26 s per sentence. Closed.
+  - #6 `voice/vad.py` SileroVAD (ONNX bundled with faster-whisper, no torch) + `Endpointer`
+    (700 ms end silence, settings in `voice.*`); `lyra listen` stops by itself. Closed.
+  - Audio convention: 16 kHz mono float32, 512-sample (32 ms) blocks.
+- **Next (Dec 11 run): fix first from `reports/2026-12-10.md`, then issues #7-#9** - wake word,
+  voice loop, barge-in.
 
 ## 42-day plan (original dates; at 3 issues/day the real finish is about Dec 23)
 
