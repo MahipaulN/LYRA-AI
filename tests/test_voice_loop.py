@@ -116,7 +116,8 @@ def make(brain=None, speaker=None):
 
 
 @pytest.mark.parametrize(
-    "text", ["stop", "Stop.", "stop!", "Never mind.", "cancel that", "OK, stop.", "be quiet"]
+    "text",
+    ["stop", "Stop.", "stop!", "Never mind.", "cancel that", "OK, stop.", "be quiet", "Stuck."],
 )
 def test_stop_commands(text):
     assert is_stop_command(text)
@@ -190,6 +191,7 @@ def test_lyra_stop_cuts_speech_and_cancels_the_task():
     assert speaker.finished == []
     assert brain.interrupts == 1
     assert "Second." not in a.spoken  # the task was cancelled, nothing more was said
+    assert a.requests == ["tell me a story"]
 
 
 def test_barge_in_with_a_new_request_replaces_the_old_one():

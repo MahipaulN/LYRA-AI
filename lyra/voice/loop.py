@@ -40,6 +40,8 @@ STOP_PHRASES = {
     "stop", "stop it", "stop talking", "cancel", "cancel that", "never mind", "nevermind",
     "be quiet", "quiet", "shut up", "enough", "that's enough", "thats enough", "pause",
     "hold on", "wait", "ok stop", "okay stop", "no stop", "forget it", "leave it",
+    # How Whisper mishears a short "stop" said over Lyra's voice; never real requests alone.
+    "stuck", "stopped", "stops", "stock", "stomp", "stob", "stub", "top", "stoop",
 }  # fmt: skip
 
 
@@ -152,6 +154,7 @@ class VoiceAssistant:
         self._turn: asyncio.Task[None] | None = None
         self._verdict: asyncio.Future[bool] | None = None  # after a trigger: real wake?
         self.spoken: list[str] = []  # everything said, for logs and tests
+        self.requests: list[str] = []  # every request handed to the brain
 
     @property
     def busy(self) -> bool:
@@ -228,6 +231,7 @@ class VoiceAssistant:
 
     def start_turn(self, text: str, speech_end: float, stt_seconds: float) -> None:
         self.console.print(f"[bold cyan]you>[/] {text}")
+        self.requests.append(text)
         self._turn = asyncio.create_task(self._run_turn(text, speech_end, stt_seconds))
 
     async def _run_turn(self, text: str, speech_end: float, stt_seconds: float) -> None:
