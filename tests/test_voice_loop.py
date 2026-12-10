@@ -80,7 +80,7 @@ class QuietConsole:
     def __init__(self):
         self.printed: list[str] = []
 
-    def print(self, text=""):
+    def print(self, text="", **kwargs):
         self.printed.append(str(text))
 
 
