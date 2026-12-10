@@ -128,10 +128,13 @@ class WhisperSTT:
         _ = self.model
         return self
 
-    def _transcribe(self, model: WhisperModel, audio: np.ndarray) -> tuple[str, str]:
+    def _transcribe(
+        self, model: WhisperModel, audio: np.ndarray, prompt: str | None = None
+    ) -> tuple[str, str]:
         segments, info = model.transcribe(
             audio,
             language=self.language,
+            initial_prompt=prompt,
             beam_size=1,  # greedy: much faster, barely less accurate for commands
             vad_filter=False,  # Silero VAD runs before us (voice/vad.py)
             condition_on_previous_text=False,
@@ -139,11 +142,17 @@ class WhisperSTT:
         text = " ".join(s.text.strip() for s in segments).strip()
         return text, info.language
 
-    def transcribe(self, audio: np.ndarray, sample_rate: int = SAMPLE_RATE) -> Transcript:
-        """Transcribe audio (any rate / channels / int16 or float)."""
+    def transcribe(
+        self, audio: np.ndarray, sample_rate: int = SAMPLE_RATE, prompt: str | None = None
+    ) -> Transcript:
+        """Transcribe audio (any rate / channels / int16 or float).
+
+        ``prompt`` primes Whisper with likely words, e.g. "Lyra." so the wake word is
+        spelled right instead of "Layra".
+        """
         samples = to_mono_16k(audio, sample_rate)
         start = time.perf_counter()
-        text, language = self._transcribe(self.model, samples)
+        text, language = self._transcribe(self.model, samples, prompt)
         return Transcript(
             text=text,
             language=language,

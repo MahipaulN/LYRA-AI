@@ -36,7 +36,9 @@ DEFAULT_MODEL = MODEL_DIR / "lyra.npz"
 SAMPLES_DIR = MODEL_DIR / "samples"  # the user's own "Lyra" recordings (training positives)
 
 # How Whisper may spell "Lyra".
-WAKE_SPELLINGS = ("lyra", "lira", "lyrah", "laira", "lyre", "leira", "lyro", "lyrra")
+WAKE_SPELLINGS = (
+    "lyra", "lira", "lyrah", "laira", "layra", "lyre", "leira", "lyro", "lyrra", "lairah",
+)  # fmt: skip
 _WAKE_RE = re.compile(r"\b(?:" + "|".join(WAKE_SPELLINGS) + r")\b", re.IGNORECASE)
 
 
