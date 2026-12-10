@@ -106,8 +106,23 @@ in-process custom tools (SDK MCP server) so the model calls them.
   - #6 `voice/vad.py` SileroVAD (ONNX bundled with faster-whisper, no torch) + `Endpointer`
     (700 ms end silence, settings in `voice.*`); `lyra listen` stops by itself. Closed.
   - Audio convention: 16 kHz mono float32, 512-sample (32 ms) blocks.
-- **Next (Dec 11 run): fix first from `reports/2026-12-10.md`, then issues #7-#9** - wake word,
-  voice loop, barge-in.
+- Dec 11 manual session (02:30-03:40, built early at Mahi's request; report `reports/2026-12-11.md`):
+  - Fix-first: `PiperTTS` stop epoch (`tts.epoch` snapshot -> `speak(text, epoch)`).
+  - #7 wake word, built and LEFT OPEN until Mahi tests it with his voice: `voice/wakeword.py`
+    (openWakeWord 0.4 features + small numpy MLP `models/wakeword/lyra.npz`, fires once
+    per word), `voice/wakeword_train.py` (Piper libritts/vctk/lessac speakers, look-alike
+    names, Lyra's own voice, continuous-speech negatives; `lyra wakeword train|record|test`).
+    Every wake is confirmed by Whisper primed with "Lyra." (`match_wake_word` finds it
+    anywhere). 28/30 wakes on unseen speakers, 0 false wakes.
+  - #8 `voice/wake_listener.py` (detector -> endpoint -> Whisper) + `voice/loop.py`
+    (`uv run lyra voice`: ear thread + async `VoiceAssistant`, one Agent, models loaded
+    once). Closed.
+  - #9 barge-in: Triggered cuts speech at once; confirmed wake interrupts the turn
+    (`Agent.interrupt()`); "Lyra, stop" (and mishearings like "stuck") stops; a rejected
+    trigger repeats the cut sentence. Closed.
+  - Real-model checks: `scripts/voice_e2e.py` (6/6), `scripts/wakeword_eval.py`.
+- **Next (Dec 11 9:10 run): fix first from `reports/2026-12-11.md`, then #10-#12**
+  (tray + overlay, push-to-talk, core tools). #7 waits for Mahi (Needs Mahi).
 
 ## 42-day plan (original dates; at 3 issues/day the real finish is about Dec 23)
 
