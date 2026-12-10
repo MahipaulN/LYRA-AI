@@ -1,7 +1,8 @@
 """LYRA entry point.
 
     uv run lyra          health check
-    uv run lyra chat     talk to Lyra in the terminal
+    uv run lyra voice    talk to Lyra: say "Lyra", then your request
+    uv run lyra chat     type to Lyra in the terminal
     uv run lyra say ...  speak a sentence with Lyra's voice (--wav FILE to save it)
     uv run lyra listen   record until you stop talking, then print what was heard
     uv run lyra wakeword train | record | test   the "Lyra" wake word
@@ -35,7 +36,8 @@ def health(config: Config, console: Console) -> None:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="lyra", description="LYRA voice assistant")
     sub = parser.add_subparsers(dest="command")
-    sub.add_parser("chat", help="talk to Lyra in the terminal")
+    sub.add_parser("voice", help="voice mode: say 'Lyra', then your request")
+    sub.add_parser("chat", help="type to Lyra in the terminal")
     say_p = sub.add_parser("say", help="speak text with Lyra's voice")
     say_p.add_argument("text", nargs="+")
     say_p.add_argument("--wav", help="save to this WAV file instead of playing")
@@ -55,7 +57,9 @@ def main(argv: list[str] | None = None) -> None:
 
     console = Console()
     config = load_config()
-    if args.command == "chat":
+    if args.command == "voice":
+        voice(config, console)
+    elif args.command == "chat":
         from lyra.chat import chat
 
         try:
@@ -77,6 +81,18 @@ def main(argv: list[str] | None = None) -> None:
             wakeword_cli.test_cmd(config, console)
     else:
         health(config, console)
+
+
+def voice(config: Config, console: Console) -> None:
+    from lyra.voice.loop import run_voice
+    from lyra.voice.wakeword import WakeModelMissingError
+
+    try:
+        asyncio.run(run_voice(config, console))
+    except WakeModelMissingError as e:
+        console.print(f"[yellow]{e}[/]")
+    except KeyboardInterrupt:
+        console.print(f"\nBye, {config.assistant.user_title}.")
 
 
 def listen(config: Config, seconds: float | None, console: Console) -> None:
