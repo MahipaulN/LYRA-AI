@@ -9,6 +9,9 @@ against negatives:
 - everyday speech from the same speakers
 - Lyra's own voice saying typical replies (so she doesn't wake herself)
 - noise and silence
+- every window of long, continuous streams of that speech: the detector scores a
+  window every 80 ms, so it must stay quiet across word boundaries, not just on
+  neatly cut clips (this is what keeps her from cutting herself off mid-reply)
 
 The user's own recordings in ``models/wakeword/samples/*.wav`` (``lyra wakeword
 record``) are added as extra positives; they matter most for a real accent.
@@ -90,6 +93,7 @@ LYRA_REPLIES = [
 class Dataset:
     positives: list[np.ndarray]
     negatives: list[np.ndarray]
+    streams: list[np.ndarray]  # long continuous negative audio, for streaming windows
 
 
 def trim_silence(audio: np.ndarray, threshold: float = 0.02) -> np.ndarray:
@@ -244,7 +248,32 @@ def build_dataset(
     while len(negatives) < n_neg:  # pure noise / silence
         quiet = noise(CLIP, rng) * rng.uniform(0.0, 0.05)
         negatives.append(np.clip(quiet, -1, 1).astype(np.float32))
-    return Dataset(positives, negatives)
+    # Lyra's own voice twice: not waking herself matters most.
+    streams = make_streams(everyday_audio + hard_audio + lyra_audio + lyra_audio, rng)
+    return Dataset(positives, negatives, streams)
+
+
+def make_streams(
+    audios: list[np.ndarray], rng: np.random.Generator, segment_s: float = 60.0
+) -> list[np.ndarray]:
+    """Join clips into ~60 s noisy streams with short random gaps, like real talk."""
+    order = rng.permutation(len(audios))
+    streams, current, length = [], [], 0
+    for i in order:
+        clip = audios[i] / (np.max(np.abs(audios[i])) + 1e-9) * rng.uniform(0.1, 0.9)
+        gap = np.zeros(int(rng.uniform(0.05, 0.8) * SAMPLE_RATE), dtype=np.float32)
+        current += [clip.astype(np.float32), gap]
+        length += clip.size + gap.size
+        if length >= segment_s * SAMPLE_RATE:
+            streams.append(np.concatenate(current))
+            current, length = [], 0
+    if current:
+        streams.append(np.concatenate(current))
+    out = []
+    for audio in streams:
+        n = noise(audio.size, rng) * rng.uniform(0.002, 0.03)
+        out.append(np.clip(audio + n, -1, 1).astype(np.float32))
+    return out
 
 
 def embed(clips: list[np.ndarray], batch_size: int = 256) -> np.ndarray:
@@ -257,6 +286,24 @@ def embed(clips: list[np.ndarray], batch_size: int = 256) -> np.ndarray:
     x = (np.clip(np.stack(clips), -1, 1) * 32767).astype(np.int16)
     out = features.embed_clips(x, batch_size=batch_size)
     return out[:, -WINDOW:, :]
+
+
+def stream_windows(streams: list[np.ndarray], stride: int = 2) -> np.ndarray:
+    """Every ``stride``-th 16-frame window of each stream's embeddings: (M, 16, 96)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        from openwakeword.utils import AudioFeatures
+
+        features = AudioFeatures()
+    windows = []
+    for audio in streams:
+        pcm = (np.clip(audio, -1, 1) * 32767).astype(np.int16)
+        emb = features._get_embeddings(pcm)  # (frames, 96), one frame per 80 ms
+        if emb.ndim != 2 or len(emb) < WINDOW:
+            continue
+        idx = np.arange(0, len(emb) - WINDOW + 1, stride)
+        windows.append(np.stack([emb[i : i + WINDOW] for i in idx]))
+    return np.concatenate(windows) if windows else np.zeros((0, WINDOW, 96), np.float32)
 
 
 @dataclass
@@ -280,6 +327,8 @@ def train_classifier(
     order = np.random.default_rng(seed).permutation(len(x))
     x, y = x[order], y[order]
     split = int(len(x) * 0.85)
+    # Balance the classes: there are many more negatives than positives.
+    weights = np.where(y[:split] == 1, len(neg) / max(1, len(pos)), 1.0)
     mean = x[:split].mean(axis=0)
     std = x[:split].std(axis=0) + 1e-6
     mlp = MLPClassifier(
@@ -289,7 +338,7 @@ def train_classifier(
         early_stopping=True,
         random_state=seed,
     )
-    mlp.fit((x[:split] - mean) / std, y[:split])
+    mlp.fit((x[:split] - mean) / std, y[:split], sample_weight=weights)
     clf = LyraClassifier(mlp.coefs_, mlp.intercepts_, mean, std)
     scores = clf.predict(x[split:])
     test_y = y[split:]
@@ -312,6 +361,10 @@ def train(
     t0 = time.perf_counter()
     pos, neg = embed(data.positives), embed(data.negatives)
     log(f"embedded {len(pos)} + {len(neg)} clips ({time.perf_counter() - t0:.0f} s)")
+    streamed = stream_windows(data.streams)
+    minutes = sum(a.size for a in data.streams) / SAMPLE_RATE / 60
+    log(f"continuous-speech negatives: {len(streamed)} windows from {minutes:.0f} min of talk")
+    neg = np.concatenate([neg, streamed])
     result = train_classifier(pos, neg, seed=seed)
     result.classifier.save(out)
     log(

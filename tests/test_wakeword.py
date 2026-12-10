@@ -224,3 +224,20 @@ def test_cli_dispatches_wakeword(monkeypatch):
     entry.main(["wakeword", "record", "--count", "3"])
     entry.main(["wakeword", "test"])
     assert calls == [("train", 10, 8000), ("record", 3), ("test",)]
+
+
+def test_make_streams_joins_clips_into_noisy_segments():
+    rng = np.random.default_rng(4)
+    clips = [np.full(8000, 0.5, dtype=np.float32) for _ in range(30)]  # 15 s of "speech"
+    streams = wt.make_streams(clips, rng, segment_s=5.0)
+    assert len(streams) >= 2
+    assert all(np.abs(s).max() <= 1.0 for s in streams)
+    total = sum(s.size for s in streams)
+    assert total > 30 * 8000  # clips plus the gaps between them
+
+
+def test_stream_windows_slide_over_real_embeddings():
+    audio = np.random.default_rng(5).normal(0, 0.1, 4 * 16000).astype(np.float32)
+    windows = wt.stream_windows([audio], stride=2)
+    assert windows.shape[1:] == (WINDOW, EMBED_DIM)
+    assert len(windows) > 10  # ~4 s of audio at one window per 160 ms
