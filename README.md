@@ -4,8 +4,8 @@ A voice-first AI assistant for Windows. Say **"Lyra"**, ask for something, and s
 open apps, control the PC, play music, find files, order food, drive desktop apps with
 computer use, and place phone calls from your own number.
 
-> Status: **Day 9 - voice mode.** Say "Lyra", ask, and she answers out loud; "Lyra, stop"
-> interrupts her. Tray icon and push-to-talk are next; see the roadmap below.
+> Status: **Day 12 - voice mode with tray, overlay and push-to-talk; opens, switches to and
+> closes apps.** System controls (volume, brightness, lock) are next; see the roadmap below.
 
 ## How it works
 
@@ -48,6 +48,17 @@ uv run lyra chat         # or type to her instead
 - "Lyra, open notepad" in one breath works too.
 - "Lyra, stop" while she is talking cuts her off and cancels what she was doing;
   "Lyra, <something else>" replaces it with the new request.
+- **Ctrl+Alt+Space** talks without the wake word (a short chime, then speak);
+  **Ctrl+Alt+X** stops her. Change them under `ui:` in `config.yaml`.
+- You can also type a request in the terminal and press Enter.
+- A tray icon shows her state (grey idle, green listening, amber thinking, purple speaking,
+  red paused; right-click to pause the wake word, stop or quit) and a small overlay above the
+  taskbar shows the conversation. `uv run lyra voice --no-ui` runs without them.
+- Every request's timing goes to `logs/latency.jsonl`; `uv run lyra latency` summarises it.
+
+Apps: "open calculator and paint", "switch to chrome", "close paint", "which apps are open?".
+Anything in your Start menu opens, Microsoft Store apps included. Closing is the same as
+clicking X, so apps still ask to save.
 
 The wake word is openWakeWord's speech features plus a small "Lyra" classifier trained on
 your laptop from Piper speech (~1000 synthetic speakers, look-alike words and Lyra's own voice
@@ -72,7 +83,8 @@ uv run lyra say "Good morning, Boss"            # hear the voice
 uv run lyra say "Testing" --wav test.wav         # save it instead
 ```
 
-Speech-to-text runs faster-whisper (`small`) on the NVIDIA GPU. CUDA libraries come from the
+Speech-to-text runs faster-whisper (`medium`; it hears an Indian-accent "Lyra" far better than
+`small`) on the NVIDIA GPU. CUDA libraries come from the
 `nvidia-cublas-cu12` / `nvidia-cudnn-cu12` wheels, so no CUDA Toolkit install is needed; if the
 GPU fails Lyra falls back to the CPU. The model downloads to `models/whisper/` on first use.
 
