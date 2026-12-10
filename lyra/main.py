@@ -4,6 +4,7 @@
     uv run lyra chat     talk to Lyra in the terminal
     uv run lyra say ...  speak a sentence with Lyra's voice (--wav FILE to save it)
     uv run lyra listen   record until you stop talking, then print what was heard
+    uv run lyra wakeword train | record | test   the "Lyra" wake word
 """
 
 from __future__ import annotations
@@ -42,6 +43,14 @@ def main(argv: list[str] | None = None) -> None:
     listen_p.add_argument(
         "--seconds", type=float, help="record a fixed time instead of stopping on silence"
     )
+    wake_p = sub.add_parser("wakeword", help="train, personalise or test the 'Lyra' wake word")
+    wake_sub = wake_p.add_subparsers(dest="wake_command", required=True)
+    train_p = wake_sub.add_parser("train", help="train the detector (~10-15 min)")
+    train_p.add_argument("--positives", type=int, default=3000)
+    train_p.add_argument("--negatives", type=int, default=8000)
+    record_p = wake_sub.add_parser("record", help="record yourself saying 'Lyra'")
+    record_p.add_argument("--count", type=int, default=20)
+    wake_sub.add_parser("test", help="say 'Lyra' and see if she wakes")
     args = parser.parse_args(argv)
 
     console = Console()
@@ -57,6 +66,15 @@ def main(argv: list[str] | None = None) -> None:
         say(config, " ".join(args.text), args.wav, console)
     elif args.command == "listen":
         listen(config, args.seconds, console)
+    elif args.command == "wakeword":
+        from lyra.voice import wakeword_cli
+
+        if args.wake_command == "train":
+            wakeword_cli.train_cmd(console, args.positives, args.negatives)
+        elif args.wake_command == "record":
+            wakeword_cli.record_cmd(config, console, args.count)
+        else:
+            wakeword_cli.test_cmd(config, console)
     else:
         health(config, console)
 
