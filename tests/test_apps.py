@@ -13,9 +13,15 @@ def launched(monkeypatch) -> list[str]:
     return calls
 
 
+START_APPS: list[tuple[str, str]] = []  # what the fake Get-StartApps returns
+
+
 @pytest.fixture(autouse=True)
-def _fresh_cache():
+def _fresh_cache(monkeypatch):
+    """No real Start-menu scans in tests; each test sets START_APPS if it needs some."""
     apps.clear_shortcut_cache()
+    START_APPS.clear()
+    monkeypatch.setattr(apps, "_scan_start_apps", lambda: list(START_APPS))
     yield
     apps.clear_shortcut_cache()
 
@@ -95,3 +101,111 @@ def test_shortcut_cache_refreshes_on_miss(start_menu):
     assert apps.find_shortcut("obs") is None
     (start_menu / "OBS Studio.lnk").write_text("")
     assert apps.find_shortcut("obs").name == "OBS Studio.lnk"
+
+
+
+# --- Start apps (Store apps included) --------------------------------------------------
+
+
+def add_start_apps(*rows):
+    START_APPS.extend((apps._normalize(n), app_id) for n, app_id in rows)
+
+
+def test_store_app_opens_through_apps_folder(launched):
+    add_start_apps(("WhatsApp", "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"))
+    apps.open_app("WhatsApp")
+    assert launched == ["shell:AppsFolder\\5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"]
+
+
+def test_alias_reaches_start_menu_name(launched):
+    add_start_apps(("Visual Studio Code", "Microsoft.VisualStudioCode"), ("Google Chrome", "Chrome"))
+    apps.open_app("VS Code")
+    apps.open_app("chrome")
+    assert launched == ["shell:AppsFolder\\Microsoft.VisualStudioCode", "shell:AppsFolder\\Chrome"]
+
+
+def test_not_installed_says_so(launched, start_menu):
+    with pytest.raises(apps.AppNotFoundError, match="isn't installed"):
+        apps.open_app("vs code")
+    assert launched == []
+
+
+def test_system_apps_skip_the_scan(launched):
+    add_start_apps(("Notepad++", "x"))
+    apps.open_app("notepad")
+    assert launched == ["notepad.exe"]
+
+
+def test_match_prefers_exact_then_shortest():
+    entries = [("pycharm 2025.1.3.1", "pc"), ("calculator", "calc"), ("graphing calculator", "g")]
+    assert apps._match("calculator", entries) == "calc"
+    assert apps._match("pycharm", entries) == "pc"
+    assert apps._match("lator", entries) is None  # inside a word doesn't count
+
+
+def test_launch_uses_explorer_for_app_ids(monkeypatch):
+    started = []
+    monkeypatch.setattr(apps.subprocess, "Popen", lambda args, **kw: started.append(args))
+    apps._launch("shell:AppsFolder\\Chrome")
+    assert started == [["explorer.exe", "shell:AppsFolder\\Chrome"]]
+
+
+# --- focus / close -----------------------------------------------------------------------
+
+W = apps.AppWindow
+
+
+@pytest.fixture
+def desktop(monkeypatch):
+    windows = [
+        W(1, "notes.txt - Notepad", "notepad"),
+        W(2, "Notepad tips - Google Chrome", "chrome"),
+        W(3, "Inbox - Google Chrome", "chrome", minimized=True),
+        W(4, "Calculator", "applicationframehost"),
+        W(5, "Project LYRA - Visual Studio Code", "code"),
+    ]
+    monkeypatch.setattr(apps, "list_windows", lambda: list(windows))
+    acted = []
+    monkeypatch.setattr(apps, "_focus", lambda w: acted.append(("focus", w.handle)))
+    monkeypatch.setattr(apps, "_close", lambda w: acted.append(("close", w.handle)))
+    return acted
+
+
+def test_windows_match_by_process_not_title(desktop):
+    assert [w.handle for w in apps.find_windows("notepad")] == [1]  # not the Chrome tab
+    assert [w.handle for w in apps.find_windows("chrome")] == [2, 3]
+    assert [w.handle for w in apps.find_windows("vs code")] == [5]
+
+
+def test_store_app_windows_match_by_title(desktop):
+    assert [w.handle for w in apps.find_windows("calculator")] == [4]
+
+
+def test_focus_app(desktop):
+    assert apps.focus_app("vs code") == "Switched to vs code."
+    assert desktop == [("focus", 5)]
+
+
+def test_focus_app_not_open(desktop):
+    assert apps.focus_app("paint") == "paint isn't open."
+    assert desktop == []
+
+
+def test_close_app_closes_every_window(desktop):
+    assert apps.close_app("chrome") == "Closed chrome (2 windows)."
+    assert desktop == [("close", 2), ("close", 3)]
+
+
+def test_close_app_not_open(desktop):
+    assert apps.close_app("spotify") == "spotify isn't open."
+
+
+def test_list_open_apps(desktop):
+    out = apps.list_open_apps()
+    assert "chrome: 2 window(s)" in out
+    assert "notepad: 1 window(s)" in out
+
+
+def test_tools_are_registered_safe():
+    for name in ("open_app", "focus_app", "close_app", "list_open_apps"):
+        assert REGISTRY.get(name).risk is Risk.SAFE
