@@ -38,6 +38,14 @@ uv run lyra chat         # talk to Lyra: try "open notepad"
 ```
 
 In chat, `/smart` switches to Sonnet for multi-step tasks, `/fast` back to Haiku, `exit` quits.
+Lyra reads every reply aloud with Piper (`/mute` and `/unmute` toggle it). The voice
+(`en_US-lessac-medium`, about 60 MB) downloads to `models/piper/` on first use; pick another
+from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices) with `voice.tts_voice`.
+
+```powershell
+uv run lyra say "Good morning, Boss"            # hear the voice
+uv run lyra say "Testing" --wav test.wav         # save it instead
+```
 Lyra can only use LYRA's own tools (Claude Code's built-in file and shell tools are switched off).
 
 Run the tests:
