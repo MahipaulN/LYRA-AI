@@ -121,8 +121,25 @@ in-process custom tools (SDK MCP server) so the model calls them.
     (`Agent.interrupt()`); "Lyra, stop" (and mishearings like "stuck") stops; a rejected
     trigger repeats the cut sentence. Closed.
   - Real-model checks: `scripts/voice_e2e.py` (6/6), `scripts/wakeword_eval.py`.
-- **Next (Dec 11 9:10 run): fix first from `reports/2026-12-11.md`, then #10-#12**
-  (tray + overlay, push-to-talk, core tools). #7 waits for Mahi (Needs Mahi).
+- Dec 11 manual session 2 (04:15-05:00, from Mahi's live test in terminals):
+  - Fixes: `strict_mcp_config=True` (his claude.ai connectors leaked into the Agent); one-sentence
+    replies; streamed replies spoken sentence by sentence (`include_partial_messages`,
+    `SentenceStream`); thinking disabled; Whisper `medium` + command-shaped `WAKE_PROMPT`
+    (small heard his "Lyra" as "Later"); while Lyra speaks a trigger is Whisper-checked on a
+    1.2 s window BEFORE cutting her (her speaker echo no longer interrupts her), detector
+    threshold 0.35 while she talks; after a real stop no queued sentence starts (stream still
+    drained); `tts_speed` 1.1. `scripts/voice_e2e.py` mixes her echo into the mic.
+  - #10 `lyra/ui/` (status.py UiSink, overlay.py PySide6 click-through card, tray.py pystray,
+    app.py: Qt main thread + voice thread + tray thread; `--no-ui`). Closed.
+  - #11 push-to-talk Ctrl+Alt+Space (chime, interrupts, wins over a busy recording), stop
+    Ctrl+Alt+X (`ui/hotkeys.py`, pynput; GlobalHotKeys ignores injected keys, so it can't be
+    tested with synthetic presses), typed requests via `TerminalInput` (also answers yes/no
+    confirms), `voice/latency.py` -> `logs/latency.jsonl`, `uv run lyra latency`. Closed.
+  - #12 `tools/apps.py`: Start-menu index via `Get-StartApps` (Store apps, `shell:AppsFolder`),
+    aliases, `focus_app`, `close_app` (WM_CLOSE only), `list_open_apps`; windows matched by
+    process. VS Code / Spotify aren't installed on this PC. Closed.
+- **Next (Dec 11 9:10 run): fix first from `reports/2026-12-11.md`, then #13-#15**
+  (system controls, files, web). #7 still waits for Mahi's voice test.
 
 ## 42-day plan (original dates; at 3 issues/day the real finish is about Dec 23)
 
