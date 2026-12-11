@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
-from lyra.voice.vad import CHUNK_MS, EndpointConfig, Endpointer, EndReason, Utterance
+from lyra.voice.vad import CHUNK_MS, SAMPLE_RATE, EndpointConfig, Endpointer, EndReason, Utterance
 from lyra.voice.wakeword import is_stop_command, match_wake_word
 
 if TYPE_CHECKING:
@@ -300,10 +300,17 @@ class WakeListener:
         return Heard(text, utt.reason, speech_end, stt_s, while_speaking=overlapped)
 
     def _check_barge_in(self, blocks: Iterator[np.ndarray], endpointer: Endpointer) -> Heard | None:
-        """Detector fired while she talks (listen mode): was it really "Lyra"?"""
+        """Detector fired while she talks (listen mode): was it really "Lyra"?
+
+        Only the last ``RING_MS + VERIFY_MS`` are checked, as in ``wait_for_wake``:
+        Whisper drops a short "Lyra, stop" at the end of many seconds of her echo.
+        """
         ended = self._feed_for(blocks, endpointer, VERIFY_MS)
         utt = endpointer.utterance(ended or EndReason.SILENCE)
-        text, stt_s = self._transcribe(utt, WAKE_PROMPT)
+        tail = utt.audio[-(RING_MS + VERIFY_MS) * SAMPLE_RATE // 1000 :]
+        start = time.perf_counter()
+        text = self.stt.transcribe(tail, prompt=WAKE_PROMPT).text.strip() if tail.size else ""
+        stt_s = time.perf_counter() - start
         self.detector.reset()
         if not match_wake_word(text).matched:
             self.rejected += 1

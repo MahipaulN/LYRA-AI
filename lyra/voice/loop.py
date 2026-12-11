@@ -218,6 +218,7 @@ class VoiceAssistant:
         self.pool = pool or BrainPool(brain)
         self.listen_on = listen_on or threading.Event()  # read by the ear thread
         self._listen_turns: set[asyncio.Task[None]] = set()
+        self._cancelled: set[asyncio.Task[None]] = set()  # stopped: never speak again
         self._background: set[asyncio.Task[None]] = set()
         self._speak_lock = asyncio.Lock()  # parallel turns take turns speaking
         self.echo = EchoMemory()
@@ -388,40 +389,44 @@ class VoiceAssistant:
         text = heard.text.strip()
         if not text:
             return
-        if heard.named:  # "Lyra, ..." said over her: cut her off, then act on the rest
-            self.speaker.stop()
-            match = match_wake_word(text)
-            text = match.rest if match.matched else text
-            # The check window runs on past "stop" and catches her next words too.
-            text = strip_echo(text, self.echo.recent()) if text else text
-            if not text or is_stop_command(text):
-                self.console.print("[yellow](stopped)[/]")
-                self.ui.add_line("info", "Stopped.")
-                await self.cancel_turn()
-                self.idle()
-                return
-        elif heard.while_speaking:
+        over = " (over my voice)" if heard.while_speaking else ""
+        self.console.print(f"[dim]heard{over}: {text}[/]")
+        if heard.named or heard.while_speaking:
+            # Her voice is in this recording: take her words out first (she never says
+            # her own name), then look for "Lyra" in what's left.
             left = strip_echo(text, self.echo.recent())
-            # Scraps of her echo ("why are") are short; with her voice in the mic, a
-            # real short request needs her name ("Lyra, open paint" is caught above).
-            if len(left.split()) <= ECHO_SCRAP_WORDS and not is_stop_command(left):
-                self.console.print(f"[dim](my own voice, ignored: {text})[/]")
-                return
-            if left != " ".join(words(text)):
-                self.console.print(f"[dim](minus my own voice: {left})[/]")
-                text = left
-        named, rest = strip_leading_name(text)
-        if named:  # "Lyra, stop" / "Lyra, open notepad": plainly for her
-            text = rest
-            if not text:
-                return  # a bare "Lyra": she's already listening
+            match = match_wake_word(left)
+            if heard.named or match.matched:  # "Lyra, ..." said over her: barge-in
+                self.speaker.stop()
+                text = match.rest if match.matched else left
+                if not text or is_stop_command(text):
+                    self._stopped()
+                    return
+            else:
+                # Scraps of her echo ("why are") are short; with her voice in the mic,
+                # a real short request needs her name ("Lyra, open paint").
+                if len(left.split()) <= ECHO_SCRAP_WORDS and not is_stop_command(left):
+                    self.console.print(f"[dim](my own voice, ignored: {text})[/]")
+                    return
+                if left != " ".join(words(text)):
+                    self.console.print(f"[dim](minus my own voice: {left})[/]")
+                    text = left
+        else:
+            named, rest = strip_leading_name(text)
+            if named:  # "Lyra, stop" / "Lyra, open notepad": plainly for her
+                text = rest
+                if not text:
+                    return  # a bare "Lyra": she's already listening
         if is_stop_command(text):
-            self.console.print("[yellow](stopped)[/]")
-            self.ui.add_line("info", "Stopped.")
-            await self.cancel_turn()
-            self.idle()
+            self._stopped()
             return
         self.start_parallel_turn(text, heard.speech_end, heard.stt_seconds, "listen", True)
+
+    def _stopped(self) -> None:
+        self.console.print("[yellow](stopped)[/]")
+        self.ui.add_line("info", "Stopped.")
+        self.stop_in_background()
+        self.idle()
 
     def start_parallel_turn(
         self,
@@ -481,8 +486,8 @@ class VoiceAssistant:
                 async for reply in brain.ask(prompt or text):
                     # Keep reading the stream to its end even when silenced, so nothing
                     # from this turn is left queued for the next request.
-                    if silenced:
-                        continue
+                    if silenced or asyncio.current_task() in self._cancelled:
+                        continue  # e.g. the interrupted session's "(Something went wrong)"
                     if prompt is not None and is_skip(reply):
                         self.console.print(f"[dim](not for me: {text})[/]")
                         continue
@@ -499,6 +504,7 @@ class VoiceAssistant:
             self.latency.write(timing)
             current = asyncio.current_task()
             self._listen_turns.discard(current)  # type: ignore[arg-type]
+            self._cancelled.discard(current)  # type: ignore[arg-type]
             if self._turn is current:
                 self._turn = None
             if not self._running(exclude=current):
@@ -538,13 +544,18 @@ class VoiceAssistant:
             self.ui.set_status(Status.THINKING)  # more may be coming
         return first, silenced
 
-    async def cancel_turn(self) -> None:
-        """Stop talking and stop every running task ("Lyra, stop" / a new request)."""
+    def _detach_turns(self) -> list[asyncio.Task[None]]:
+        """Cut speech now and mark every running turn as stopped (it says nothing more)."""
         self.speaker.stop()
         self._settle(True)  # a turn waiting on a verdict must not repeat itself
         turns = [t for t in (self._turn, *self._listen_turns) if t is not None and not t.done()]
         self._turn = None
         self._listen_turns.clear()
+        self._cancelled.update(turns)
+        return turns
+
+    async def _finish_turns(self, turns: list[asyncio.Task[None]]) -> None:
+        """Interrupt the sessions and let the turns drain (or cancel them after 5 s)."""
         if not turns:
             return
         await self.pool.interrupt_all()
@@ -554,6 +565,16 @@ class VoiceAssistant:
         for turn in turns:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await turn
+
+    async def cancel_turn(self) -> None:
+        """Stop talking and stop every running task ("Lyra, stop" / a new request)."""
+        await self._finish_turns(self._detach_turns())
+
+    def stop_in_background(self) -> None:
+        """Listen mode: stop everything without holding up the next event (Ctrl+L, ...)."""
+        task = asyncio.get_running_loop().create_task(self._finish_turns(self._detach_turns()))
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
 
 
 # --- wiring ------------------------------------------------------------------------
