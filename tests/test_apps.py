@@ -1,3 +1,5 @@
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -209,3 +211,20 @@ def test_list_open_apps(desktop):
 def test_tools_are_registered_safe():
     for name in ("open_app", "focus_app", "close_app", "list_open_apps"):
         assert REGISTRY.get(name).risk is Risk.SAFE
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 window APIs")
+def test_process_name_of_this_process():
+    assert apps._process_name(os.getpid()) == Path(sys.executable).stem.lower()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 window APIs")
+def test_list_windows_is_fast_and_well_formed():
+    import time
+
+    apps.list_windows()  # warm ctypes
+    t0 = time.perf_counter()
+    windows = apps.list_windows()
+    assert time.perf_counter() - t0 < 0.3
+    for w in windows:
+        assert w.title and w.process and w.handle

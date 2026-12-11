@@ -273,29 +273,68 @@ def _is_cloaked(handle: int) -> bool:
     return bool(cloaked.value)
 
 
+def _process_name(pid: int) -> str | None:
+    """Executable stem of ``pid`` ("chrome"), via QueryFullProcessImageNameW."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.windll.kernel32
+    process_query_limited_information = 0x1000
+    h = kernel32.OpenProcess(process_query_limited_information, False, pid)
+    if not h:
+        return None
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = wintypes.DWORD(len(buf))
+        if not kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+            return None
+        return Path(buf.value).stem.lower()
+    finally:
+        kernel32.CloseHandle(h)
+
+
 def list_windows() -> list[AppWindow]:
-    """Visible top-level app windows with a title."""
-    import psutil
-    from pywinauto import findwindows
+    """Visible top-level app windows with a title (plain Win32 ``EnumWindows``, ~ms)."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    handles: list[int] = []
+    enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def collect(hwnd, _lparam):
+        if user32.IsWindowVisible(hwnd):
+            handles.append(hwnd)
+        return True
+
+    user32.EnumWindows(enum_proc(collect), 0)
 
     windows = []
-    for el in findwindows.find_elements(top_level_only=True, visible_only=True):
-        title = (el.name or "").strip()
+    names: dict[int, str | None] = {}
+    for handle in handles:
+        length = user32.GetWindowTextLengthW(handle)
+        if not length:
+            continue
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(handle, buf, length + 1)
+        title = buf.value.strip()
+        cls = ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(handle, cls, 256)
         if (
             not title
-            or el.class_name in _SKIP_CLASSES
-            or _is_tool_window(el.handle)
-            or _is_cloaked(el.handle)
+            or cls.value in _SKIP_CLASSES
+            or _is_tool_window(handle)
+            or _is_cloaked(handle)
         ):
             continue
-        try:
-            process = Path(psutil.Process(el.process_id).name()).stem.lower()
-        except (psutil.Error, OSError):
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+        if pid.value not in names:
+            names[pid.value] = _process_name(pid.value)
+        process = names[pid.value]
+        if not process:
             continue
-        import ctypes
-
-        minimized = bool(ctypes.windll.user32.IsIconic(el.handle))
-        windows.append(AppWindow(el.handle, title, process, minimized))
+        windows.append(AppWindow(handle, title, process, bool(user32.IsIconic(handle))))
     return windows
 
 
