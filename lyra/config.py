@@ -54,7 +54,10 @@ class SafetyConfig(BaseModel):
     confirm_tools: list[str] = Field(default_factory=list)
 
     def resolved_folders(self) -> list[Path]:
-        return [Path(p).expanduser().resolve() for p in self.allowed_folders]
+        """Real paths: ``~/Desktop`` follows Windows to OneDrive\\Desktop if it moved."""
+        from lyra.winpaths import expand_user_path
+
+        return [expand_user_path(p).resolve() for p in self.allowed_folders]
 
 
 class Secrets(BaseSettings):

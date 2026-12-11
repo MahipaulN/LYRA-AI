@@ -13,12 +13,12 @@ themselves only turn spoken numbers into settings and settings into a short sent
 from __future__ import annotations
 
 import gc
-import sys
 import threading
 from datetime import datetime
 from pathlib import Path
 
 from lyra.brain.registry import tool
+from lyra.winpaths import known_folder
 
 
 def _clamp(value: float) -> int:
@@ -226,32 +226,9 @@ def battery_status() -> str:
 
 # --- screenshot -----------------------------------------------------------------------------
 
-_FOLDERID_PICTURES = "{33E28130-4E1E-4676-835A-98395C3BC3BB}"
-
-
 def pictures_dir() -> Path:
     """The user's Pictures folder, wherever it lives (often moved into OneDrive)."""
-    if sys.platform == "win32":
-        import ctypes
-        import uuid
-        from ctypes import wintypes
-
-        guid = uuid.UUID(_FOLDERID_PICTURES)
-        buf = (ctypes.c_byte * 16).from_buffer_copy(guid.bytes_le)
-        path = ctypes.c_wchar_p()
-        shell32 = ctypes.windll.shell32
-        shell32.SHGetKnownFolderPath.argtypes = [
-            ctypes.c_void_p,
-            wintypes.DWORD,
-            wintypes.HANDLE,
-            ctypes.POINTER(ctypes.c_wchar_p),
-        ]
-        if shell32.SHGetKnownFolderPath(ctypes.byref(buf), 0, None, ctypes.byref(path)) == 0:
-            try:
-                return Path(path.value)
-            finally:
-                ctypes.windll.ole32.CoTaskMemFree(path)
-    return Path.home() / "Pictures"
+    return known_folder("pictures")
 
 
 def screenshot_dir() -> Path:
