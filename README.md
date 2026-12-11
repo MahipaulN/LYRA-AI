@@ -48,6 +48,14 @@ uv run lyra chat         # or type to her instead
 - "Lyra, open notepad" in one breath works too.
 - "Lyra, stop" while she is talking cuts her off and cancels what she was doing;
   "Lyra, <something else>" replaces it with the new request.
+- **Ctrl+L** (small or capital L) turns **listen mode** on, Ctrl+L again turns it off.
+  While it's on there's no wake word: she hears everything you say and acts on each
+  request as you go, several at once (up to `ui.listen_parallel` Claude sessions), and
+  answers one at a time. Talk that isn't for her (a phone call, someone in the room) gets
+  no answer. Her own voice coming back through the speakers is filtered out; "Lyra, stop"
+  over her cuts her off at once. Headphones work best. Turning it off lets running tasks
+  finish (Ctrl+Alt+X stops them). Every utterance is one Claude request, so it uses your
+  Pro limits faster than the wake word does.
 - **Ctrl+Alt+Space** talks without the wake word (a short chime, then speak);
   **Ctrl+Alt+X** stops her. Change them under `ui:` in `config.yaml`.
 - You can also type a request in the terminal and press Enter.
