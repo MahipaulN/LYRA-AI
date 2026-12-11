@@ -24,6 +24,7 @@ from claude_agent_sdk import (
     create_sdk_mcp_server,
 )
 
+import lyra.tools  # noqa: F401  registers the built-in tools on REGISTRY
 from lyra.brain.registry import (
     REGISTRY,
     ConfirmationRequiredError,
@@ -33,7 +34,6 @@ from lyra.brain.registry import (
     ToolSpec,
 )
 from lyra.config import Config
-from lyra.tools import apps as _apps  # noqa: F401  registers the built-in tools on REGISTRY
 
 SERVER_NAME = "lyra"
 
