@@ -155,6 +155,14 @@ in-process custom tools (SDK MCP server) so the model calls them.
     today's date in the system prompt. Closed.
   - Mahi's running `lyra.exe` locked the venv: deps installed with
     `uv sync --inexact --no-install-project`, tests run with `UV_NO_SYNC=1`.
+- Dec 11 manual session 4 (Mahi's request): **listen mode**, Ctrl+L on / Ctrl+L off
+  (`ui.listen_toggle`, matched by key code in `ui/hotkeys.py` `CtrlKey`, any case). No wake
+  word: `WakeListener.listen_continuous` returns every utterance; `VoiceAssistant` runs each
+  as a parallel turn on `brain/pool.py` `BrainPool` (up to `ui.listen_parallel` Agent
+  sessions), speech serialised by a lock. `LISTEN_PROMPT` lets the model answer `SKIP` for
+  talk not meant for her. `voice/echo.py` strips her own words (speakers); the detector still
+  runs while she talks so "Lyra, stop" cuts her at once. Stopped turns never speak again
+  (the interrupted Agent yields "(Something went wrong...)"). `scripts/listen_e2e.py`.
 - **Next run: fix first from `reports/2026-12-11.md` session 3 (web search backend), then
   #16-#18** (YouTube, Spotify + media keys, reminders). #7 still waits for Mahi's voice test.
 
