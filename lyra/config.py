@@ -43,6 +43,8 @@ class VoiceConfig(BaseModel):
 
 class UiConfig(BaseModel):
     enabled: bool = True  # tray icon + transcript overlay in voice mode
+    listen_toggle: str = "<ctrl>+l"  # listen mode on/off: hears everything, no wake word
+    listen_parallel: int = 3  # listen mode: requests worked on at the same time
     push_to_talk: str = "<ctrl>+<alt>+<space>"  # talk without the wake word (pynput syntax)
     stop_hotkey: str = "<ctrl>+<alt>+x"  # stop talking / cancel the task
     typed_input: bool = True  # type requests in the terminal while voice mode runs

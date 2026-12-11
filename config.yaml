@@ -26,6 +26,8 @@ voice:
 
 ui:
   enabled: true                   # tray icon + transcript overlay (uv run lyra voice --no-ui to skip)
+  listen_toggle: <ctrl>+l          # listen mode on/off: she hears everything and acts on requests
+  listen_parallel: 3              # listen mode: requests worked on at the same time
   push_to_talk: <ctrl>+<alt>+<space> # talk without saying "Lyra"
   stop_hotkey: <ctrl>+<alt>+x       # stop talking / cancel what she's doing
   typed_input: true               # you can also type requests in the terminal
