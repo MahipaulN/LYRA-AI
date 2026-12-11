@@ -54,6 +54,16 @@ def http(monkeypatch):
     web.geocode.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+def _public_dns(monkeypatch):
+    """No real DNS in tests: every host looks public unless a test says otherwise."""
+    import socket
+
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda host, port: [(0, 0, 0, "", ("93.184.215.14", 0))]
+    )
+
+
 def test_tools_registered_safe():
     for name in ("weather", "web_search", "read_page"):
         assert REGISTRY.get(name).risk is Risk.SAFE
@@ -137,16 +147,16 @@ def test_read_page_extracts_and_truncates(monkeypatch):
     assert len(body) <= web.PAGE_CHARS + 10 and body.endswith("[...]")
 
 
-@pytest.mark.parametrize("url", ["file:///C:/Windows/win.ini", "javascript:alert(1)", "example.com"])
+@pytest.mark.parametrize(
+    "url", ["file:///C:/Windows/win.ini", "javascript:alert(1)", "example.com"]
+)
 def test_read_page_only_http(url):
     with pytest.raises(web.WebError, match="http"):
         web.read_page(url)
 
 
 def test_read_page_rejects_downloads(monkeypatch):
-    monkeypatch.setattr(
-        web, "_get", lambda url, params=None: FakeResponse(ctype="application/pdf")
-    )
+    monkeypatch.setattr(web, "_get", lambda url, params=None: FakeResponse(ctype="application/pdf"))
     with pytest.raises(web.WebError, match="not a page"):
         web.read_page("https://example.com/a.pdf")
 
@@ -175,3 +185,34 @@ def test_refusals_become_web_errors(monkeypatch):
     )
     with pytest.raises(web.WebError, match="HTTP 403"):
         web._get("https://en.wikipedia.org/wiki/X")
+
+
+@pytest.mark.parametrize("ip", ["127.0.0.1", "192.168.1.1", "10.0.0.5", "169.254.1.1", "::1"])
+def test_read_page_refuses_local_addresses(monkeypatch, ip):
+    import socket
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, port: [(0, 0, 0, "", (ip, 0))])
+    fetched = []
+    monkeypatch.setattr(web, "_get", lambda url, params=None: fetched.append(url))
+    with pytest.raises(web.WebError, match="local or private"):
+        web.read_page("http://router.local/admin")
+    assert fetched == []
+
+
+def test_read_page_refuses_redirect_to_local(monkeypatch):
+    import socket
+
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port: [
+            (0, 0, 0, "", ("127.0.0.1" if host == "localhost" else "93.184.215.14", 0))
+        ],
+    )
+    monkeypatch.setattr(
+        web,
+        "_get",
+        lambda url, params=None: FakeResponse(text="<html/>", url="http://localhost:8080/"),
+    )
+    with pytest.raises(web.WebError, match="local or private"):
+        web.read_page("https://example.com/")

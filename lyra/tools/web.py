@@ -191,6 +191,22 @@ def web_search(query: str) -> str:
 # --- read a page --------------------------------------------------------------------------------------
 
 
+def _require_public(host: str) -> None:
+    """Refuse this PC, the router and the LAN: a page (or an injected instruction)
+    must not make LYRA read local admin pages or services."""
+    import ipaddress
+    import socket
+
+    try:
+        addresses = {info[4][0] for info in socket.getaddrinfo(host, None)}
+    except OSError as e:
+        raise WebError(f"couldn't find {host}") from e
+    for a in addresses:
+        ip = ipaddress.ip_address(a.split("%")[0])
+        if not ip.is_global:
+            raise WebError(f"{host} is a local or private address; I only read public pages")
+
+
 def _extract(html: str) -> str:
     import trafilatura
 
@@ -205,9 +221,11 @@ def read_page(url: str) -> str:
         url: Full http(s) address, e.g. from web_search results.
     """
     parsed = urlparse(url.strip())
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise WebError("only http(s) web addresses can be read")
+    _require_public(parsed.hostname)
     resp = _get(url.strip())
+    _require_public(urlparse(str(resp.url)).hostname or "")  # after redirects
     if "html" not in resp.headers.get("content-type", "html"):
         raise WebError(f"that link is a {resp.headers['content-type']} file, not a page")
     text = _extract(resp.text).strip()
