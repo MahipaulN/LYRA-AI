@@ -54,7 +54,11 @@ def test_resolve_relative_names(home):
 
 @pytest.mark.parametrize(
     "bad",
-    ["outside/private.txt", "Documents/../outside/private.txt", "C:/Windows/System32/drivers/etc/hosts"],
+    [
+        "outside/private.txt",
+        "Documents/../outside/private.txt",
+        "C:/Windows/System32/drivers/etc/hosts",
+    ],
 )
 def test_nothing_outside_allowed_folders(home, bad):
     if bad.startswith("outside"):
@@ -69,18 +73,36 @@ def test_lyra_project_folder_is_off_limits(home):
         files.resolve(str(PROJECT_ROOT / ".env"), must_exist=False)
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
-def test_junction_out_of_allowed_folder_is_refused(home):
+def junction(link: Path, target: Path) -> None:
     import subprocess
 
-    link = home / "Documents" / "sneaky"
     subprocess.run(
-        ["cmd", "/c", "mklink", "/J", str(link), str(home / "outside")],
-        check=True,
-        capture_output=True,
+        ["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True
     )
+
+
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
+
+
+@windows_only
+def test_junction_out_of_allowed_folder_is_refused(home):
+    junction(home / "Documents" / "sneaky", home / "outside")
     with pytest.raises(files.FileAccessError, match="outside"):
         files.resolve("Documents/sneaky/private.txt")
+
+
+@windows_only
+def test_find_does_not_follow_junctions_out(home):
+    junction(home / "Documents" / "sneaky", home / "outside")
+    assert files.find_files("private").startswith("No files matching")
+
+
+@windows_only
+def test_zip_does_not_follow_junctions_out(home):
+    junction(home / "Documents" / "Trips" / "sneaky", home / "outside")
+    files.zip_files(["Documents/Trips"])
+    with zipfile.ZipFile(home / "Documents" / "Trips.zip") as zf:
+        assert zf.namelist() == ["Trips/goa_tax_receipt.jpg"]
 
 
 def test_missing_file(home):

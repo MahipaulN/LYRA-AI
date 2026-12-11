@@ -38,7 +38,9 @@ class FileAccessError(ToolError):
 RUNNABLE = {
     ".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse",
     ".wsf", ".wsh", ".msi", ".msp", ".scr", ".hta", ".cpl", ".reg", ".lnk", ".url",
-    ".appref-ms", ".py", ".pyw", ".jar", ".dll", ".sys", ".inf",
+    ".appref-ms", ".py", ".pyw", ".jar", ".dll", ".sys", ".inf", ".msc", ".pif",
+    ".application", ".website", ".settingcontent-ms", ".chm", ".diagcab", ".gadget",
+    ".xll", ".ws", ".wsc", ".sct", ".shb", ".scf", ".library-ms", ".search-ms",
 }  # fmt: skip
 
 # Folders never searched: huge, hidden or not the user's files.
@@ -134,6 +136,11 @@ def _matcher(query: str):
     return match
 
 
+def _is_link(entry: os.DirEntry | Path) -> bool:
+    """Symlink or NTFS junction (``is_dir`` is True for junctions even without following)."""
+    return entry.is_symlink() or entry.is_junction()
+
+
 def walk(roots: list[Path], match, *, limit: int, budget_s: float = 3.0) -> list[Path]:
     """Matching files and folders under ``roots``, pruning hidden and bulky folders."""
     deadline = time.monotonic() + budget_s
@@ -150,10 +157,14 @@ def walk(roots: list[Path], match, *, limit: int, budget_s: float = 3.0) -> list
             name = e.name
             if name.startswith((".", "~$")) or name.lower() in {"desktop.ini", "thumbs.db"}:
                 continue
-            is_dir = e.is_dir(follow_symlinks=False)
             if match(name):
                 found.append(Path(e.path))
-            if is_dir and name.lower() not in SKIP_DIRS and Path(e.path) != project:
+            if (
+                e.is_dir(follow_symlinks=False)
+                and not _is_link(e)  # a junction could lead out of the allowed folders
+                and name.lower() not in SKIP_DIRS
+                and Path(e.path) != project
+            ):
                 stack.append(Path(e.path))
     return found
 
@@ -273,6 +284,22 @@ def _unique(path: Path) -> Path:
     return candidate
 
 
+def _zip_members(src: Path) -> list[Path]:
+    """Files under ``src``, never following a link or junction out of the folder."""
+    if src.is_file():
+        return [src]
+    out, stack = [], [src]
+    while stack:
+        for p in sorted(stack.pop().iterdir()):
+            if _is_link(p):
+                continue
+            if p.is_dir():
+                stack.append(p)
+            elif p.is_file():
+                out.append(p)
+    return sorted(out)
+
+
 @tool
 def zip_files(paths: list[str], zip_name: str = "") -> str:
     """Zip files and/or folders into one .zip next to the first item.
@@ -289,9 +316,8 @@ def zip_files(paths: list[str], zip_name: str = "") -> str:
     count = 0
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
         for src in sources:
-            members = [src] if src.is_file() else sorted(src.rglob("*"))
-            for m in members:
-                if m.is_file() and m != out:
+            for m in _zip_members(src):
+                if m != out:
                     zf.write(m, m.relative_to(src.parent))
                     count += 1
     return f"Zipped {count} file{'s' if count != 1 else ''} into {out} ({_size(out.stat().st_size)})."
