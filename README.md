@@ -4,8 +4,8 @@ A voice-first AI assistant for Windows. Say **"Lyra"**, ask for something, and s
 open apps, control the PC, play music, find files, order food, drive desktop apps with
 computer use, and place phone calls from your own number.
 
-> Status: **Day 12 - voice mode with tray, overlay and push-to-talk; opens, switches to and
-> closes apps.** System controls (volume, brightness, lock) are next; see the roadmap below.
+> Status: **Day 15 - voice mode with tray, overlay and push-to-talk; apps, system controls,
+> files and web search.** YouTube, media keys and reminders are next; see the roadmap below.
 
 ## How it works
 
@@ -97,6 +97,21 @@ End of speech is detected with Silero VAD (the ONNX model bundled with faster-wh
 PyTorch): 700 ms of quiet after you speak ends the request. Tune `voice.end_silence_ms` and
 `voice.vad_threshold` in `config.yaml` if she cuts you off or waits too long.
 Lyra can only use LYRA's own tools (Claude Code's built-in file and shell tools are switched off).
+
+### What she can do so far
+
+| Ask | Tools |
+| --- | --- |
+| "Open Spotify", "switch to Chrome", "close Paint", "what's open?" | `open_app`, `focus_app`, `close_app`, `list_open_apps` |
+| "Volume to 30", "a bit louder", "mute", "dim the screen", "lock my PC", "battery?", "take a screenshot" | `set_volume`, `change_volume`, `mute`, `set_brightness`, `change_brightness`, `lock_pc`, `battery_status`, `take_screenshot` |
+| "Find my tax invoice", "open bill.pdf from Downloads", "move it to Documents", "zip the Trips folder" | `find_files`, `list_folder`, `open_file`, `move_file`, `make_folder`, `zip_files` |
+| "Weather in Bengaluru?", "will it rain tomorrow?", "search ...", "summarise this page" | `weather`, `web_search`, `read_page` |
+
+File tools only work inside `safety.allowed_folders` (Desktop, Documents and Downloads by
+default, wherever Windows keeps them, OneDrive included) and never inside the LYRA project
+folder. They never open programs or scripts and never overwrite. Screenshots go to
+Pictures\Screenshots. Web text is passed to the model as untrusted data; local and LAN
+addresses are never read.
 
 Run the tests:
 

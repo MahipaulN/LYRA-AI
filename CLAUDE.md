@@ -56,6 +56,7 @@ lyra/
   brain/guard.py     spoken confirmations                          (Day 22)
   voice/  wakeword.py stt.py tts.py
   tools/  apps.py system.py files.py media.py web.py browser.py computer_use.py comms.py
+  winpaths.py        real Desktop/Documents/Downloads paths (OneDrive-aware)
   phone/  dialer.py audio_route.py call_agent.py
   memory/ store.py
   ui/     tray.py overlay.py
@@ -138,8 +139,24 @@ in-process custom tools (SDK MCP server) so the model calls them.
   - #12 `tools/apps.py`: Start-menu index via `Get-StartApps` (Store apps, `shell:AppsFolder`),
     aliases, `focus_app`, `close_app` (WM_CLOSE only), `list_open_apps`; windows matched by
     process. VS Code / Spotify aren't installed on this PC. Closed.
-- **Next (Dec 11 9:10 run): fix first from `reports/2026-12-11.md`, then #13-#15**
-  (system controls, files, web). #7 still waits for Mahi's voice test.
+- Dec 11 9:10 scheduled run (session 3 in `reports/2026-12-11.md`):
+  - Fix-first: `list_windows` via `EnumWindows`/ctypes (0.6 s -> 1 ms).
+  - `lyra/winpaths.py`: known folders via `SHGetKnownFolderPath` (Desktop/Documents are in
+    OneDrive here); `safety.resolved_folders()` uses it.
+  - #13 `tools/system.py`: volume (pycaw), brightness (screen-brightness-control/WMI), lock,
+    battery, screenshot (mss -> Pictures\Screenshots). COM initialised once per worker
+    thread (`_ensure_com`). Closed.
+  - #14 `tools/files.py`: find/list/open/move/make_folder/zip, all through `resolve()`
+    (allowed folders only, never the LYRA repo, no following junctions, no running
+    programs, never overwrite). Agent calls `files.configure(...)`. Closed.
+  - #15 `tools/web.py`: `weather` (Open-Meteo), `web_search` (ddgs: bing/yahoo/google),
+    `read_page` (httpx + trafilatura, public addresses only), web text wrapped in
+    `<untrusted_web_content>`; shared httpx client warmed by `lyra.tools.warm_up()`;
+    today's date in the system prompt. Closed.
+  - Mahi's running `lyra.exe` locked the venv: deps installed with
+    `uv sync --inexact --no-install-project`, tests run with `UV_NO_SYNC=1`.
+- **Next run: fix first from `reports/2026-12-11.md` session 3 (web search backend), then
+  #16-#18** (YouTube, Spotify + media keys, reminders). #7 still waits for Mahi's voice test.
 
 ## 42-day plan (original dates; at 3 issues/day the real finish is about Dec 23)
 
