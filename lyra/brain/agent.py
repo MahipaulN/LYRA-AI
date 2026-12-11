@@ -34,6 +34,7 @@ from lyra.brain.registry import (
     ToolSpec,
 )
 from lyra.config import Config
+from lyra.tools import files
 
 SERVER_NAME = "lyra"
 
@@ -200,6 +201,7 @@ class Agent:
         self.registry = registry
         self.model = config.models.fast
         registry.apply_confirm_overrides(config.safety.confirm_tools)
+        files.configure(config.safety.resolved_folders())
         self.options = build_options(config, registry, confirm, model=self.model)
         self._client: ClaudeSDKClient | None = None
 
