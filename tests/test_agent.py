@@ -121,6 +121,24 @@ def test_options_lock_down_claude_code(reg):
     assert config.assistant.user_title in opts.system_prompt
 
 
+def test_system_prompt_knows_today():
+    from datetime import date
+
+    assert f"{date.today():%d %B %Y}" in agent.system_prompt(load_config())
+
+
+def test_agent_limits_file_tools_to_allowed_folders(reg, tmp_path):
+    from lyra.tools import files
+
+    config = load_config()
+    config.safety.allowed_folders = [str(tmp_path)]
+    try:
+        agent.Agent(config, reg)
+        assert files.allowed_folders() == [tmp_path.resolve()]
+    finally:
+        files._allowed = None
+
+
 def test_agent_applies_config_confirm_overrides(reg):
     config = load_config()
     config.safety.confirm_tools = ["echo"]
