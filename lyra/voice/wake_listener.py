@@ -14,6 +14,8 @@ can live in its own thread next to the async brain:
   trigger on her voice therefore never interrupts her, which also lets the
   detector be more sensitive while she talks (``wake_threshold_speaking``).
 - ``listen_request``: record one utterance (after "Yes, Boss?") and transcribe it.
+- ``listen_continuous``: listen mode (Ctrl+L): no wake word, every utterance is
+  transcribed and returned, until the mode is switched off.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ if TYPE_CHECKING:
     from lyra.config import VoiceConfig
 
 RING_MS = 1500  # audio kept from before the detector fires ("Lyra" is ~0.5 s)
+ECHO_TAIL_S = 1.5  # listen mode: speech starting this soon after she stopped may be echo
 VERIFY_MS = 1200  # while Lyra talks: audio collected after a trigger before checking it
 # Primes Whisper with the name and the usual shape of a command. Tested on Mahi's own
 # recordings: Whisper medium heard "Lyra" in 19/20 with this, 0/20 with no prompt.
@@ -67,6 +70,7 @@ class Wake:
     speech_end: float  # perf_counter() when the user stopped talking
     stt_seconds: float
     push_to_talk: bool = False  # the hotkey, not the wake word: the request comes next
+    listen_mode: bool = False  # listen mode was switched on: hand over to listen_continuous
 
 
 @dataclass
@@ -75,6 +79,12 @@ class Heard:
     reason: EndReason
     speech_end: float
     stt_seconds: float
+    while_speaking: bool = False  # Lyra talked during it, so it may hold her own echo
+    named: bool = False  # listen mode: "Lyra" confirmed in it (said over her: barge-in)
+
+
+class _ListenMode(Exception):
+    """Listen mode was switched on while waiting for the wake word."""
 
 
 class _PushToTalk(Exception):
@@ -93,10 +103,13 @@ class WakeListener:
         self.speaking_threshold = voice.wake_threshold_speaking
         self._ring: deque[tuple[np.ndarray, float]] = deque(maxlen=RING_MS // CHUNK_MS)
         self._ptt: threading.Event | None = None  # checked inside recordings too
+        self._listen: threading.Event | None = None  # listen mode on (checked the same way)
 
     def _check_ptt(self) -> None:
         if self._ptt is not None and self._ptt.is_set():
             raise _PushToTalk
+        if self._listen is not None and self._listen.is_set():
+            raise _ListenMode
 
     def _transcribe(self, utt: Utterance, prompt: str | None = None) -> tuple[str, float]:
         if not utt.has_speech:
@@ -105,9 +118,7 @@ class WakeListener:
         text = self.stt.transcribe(utt.audio, prompt=prompt).text.strip()
         return text, time.perf_counter() - start
 
-    def _finish_utterance(
-        self, blocks: Iterator[np.ndarray], endpointer: Endpointer
-    ) -> Utterance:
+    def _finish_utterance(self, blocks: Iterator[np.ndarray], endpointer: Endpointer) -> Utterance:
         reason = EndReason.STREAM_ENDED
         for block in blocks:
             self._check_ptt()
@@ -147,16 +158,26 @@ class WakeListener:
         is_speaking: Callable[[], bool] | None = None,
         paused: Callable[[], bool] | None = None,
         push_to_talk: threading.Event | None = None,
+        listen_mode: threading.Event | None = None,
     ) -> Wake | None:
-        """Block until someone says "Lyra". None if the stream ends or ``stop`` is set."""
+        """Block until someone says "Lyra". None if the stream ends or ``stop`` is set.
+
+        Returns early with ``Wake(listen_mode=True)`` once ``listen_mode`` is set.
+        """
         self._ptt = push_to_talk
+        self._listen = listen_mode
         try:
             return self._wait(blocks, on_trigger, stop, on_reject, is_speaking, paused)
         except _PushToTalk:
             # Pressed while recording something else: drop that, the user wants to talk now.
             return self._push_to_talk_wake()
+        except _ListenMode:
+            self._ring.clear()
+            self.detector.reset()
+            return Wake(0.0, "", "", time.perf_counter(), 0.0, listen_mode=True)
         finally:
             self._ptt = None
+            self._listen = None
 
     def _push_to_talk_wake(self) -> Wake:
         if self._ptt is not None:
@@ -191,7 +212,9 @@ class WakeListener:
             if speaking:
                 # Check it really was "Lyra" before cutting her off.
                 ended = self._feed_for(blocks, endpointer, VERIFY_MS)
-                text, stt_s = self._transcribe(endpointer.utterance(EndReason.STREAM_ENDED), WAKE_PROMPT)
+                text, stt_s = self._transcribe(
+                    endpointer.utterance(EndReason.STREAM_ENDED), WAKE_PROMPT
+                )
                 match = match_wake_word(text)
                 if not match.matched:
                     self._reject(text, None)  # nothing was cut, so nothing to repeat
@@ -223,6 +246,70 @@ class WakeListener:
         self._ring.clear()
         self.detector.reset()
         return Heard(text, utt.reason, speech_end, stt_s)
+
+    def listen_continuous(
+        self,
+        blocks: Iterator[np.ndarray],
+        active: Callable[[], bool],
+        stop: threading.Event | None = None,
+        is_speaking: Callable[[], bool] | None = None,
+    ) -> Heard | None:
+        """Listen mode: wait (as long as it takes) for the next utterance and transcribe it.
+
+        Returns None once ``active()`` turns false with nothing said, or the stream
+        ends. Switching the mode off mid-sentence still returns that sentence.
+
+        While Lyra talks her echo keeps the VAD busy, so the user's words would only
+        be heard when she pauses. The wake-word detector keeps running then: a
+        "Lyra" it hears is checked with Whisper right away (as in ``wait_for_wake``)
+        and returned at once (``named=True``), so "Lyra, stop" cuts her off.
+        """
+        blocks = iter(blocks)
+        endpointer = Endpointer(replace(self.endpoint, no_speech_timeout=float("inf")))
+        self.detector.reset()
+        overlapped = False
+        last_spoke = float("-inf")
+        reason: EndReason | None = None
+        for block in blocks:
+            if (stop is not None and stop.is_set()) or not active():
+                reason = EndReason.SILENCE
+                break
+            speaking = bool(is_speaking and is_speaking())
+            now = time.monotonic()
+            if speaking:
+                last_spoke = now
+                overlapped = True
+            elif not endpointer.started:
+                # Her echo (and its tail in the room) before the user started counts.
+                overlapped = now - last_spoke < ECHO_TAIL_S
+            reason = endpointer.feed(block, self.vad(block))
+            if reason is not None:
+                break
+            self.detector.threshold = self.speaking_threshold if speaking else self.threshold
+            if self.detector.feed(block) and speaking:
+                heard = self._check_barge_in(blocks, endpointer)
+                if heard is not None:
+                    return heard
+        else:
+            reason = EndReason.STREAM_ENDED
+        if not endpointer.started:
+            return None
+        utt = endpointer.utterance(reason)
+        speech_end = time.perf_counter()
+        text, stt_s = self._transcribe(utt, WAKE_PROMPT)
+        return Heard(text, utt.reason, speech_end, stt_s, while_speaking=overlapped)
+
+    def _check_barge_in(self, blocks: Iterator[np.ndarray], endpointer: Endpointer) -> Heard | None:
+        """Detector fired while she talks (listen mode): was it really "Lyra"?"""
+        ended = self._feed_for(blocks, endpointer, VERIFY_MS)
+        utt = endpointer.utterance(ended or EndReason.SILENCE)
+        text, stt_s = self._transcribe(utt, WAKE_PROMPT)
+        self.detector.reset()
+        if not match_wake_word(text).matched:
+            self.rejected += 1
+            self.rejected_texts.append(text)
+            return None  # her own voice: keep recording as before
+        return Heard(text, utt.reason, time.perf_counter(), stt_s, while_speaking=True, named=True)
 
     def skip_until(
         self, blocks: Iterator[np.ndarray], event: threading.Event, timeout: float = 10.0
