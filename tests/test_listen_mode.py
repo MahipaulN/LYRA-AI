@@ -593,3 +593,88 @@ def test_short_scrap_while_she_talks_is_ignored_but_stop_is_not():
     assert a.requests == []
     asyncio.run(run_events(a, [overheard("take a screenshot now", while_speaking=True), 0.05]))
     assert a.requests == ["take a screenshot now"]
+
+
+def test_lyra_stop_mixed_into_her_echo_stops_even_if_the_detector_missed_it():
+    b1 = FakeBrain(["Once upon a time the moon grew lonely.", "More story."], delay=0.05)
+    speaker = FakeSpeaker(seconds=0.4)
+    a, on, _ = make_listening([b1], speaker)
+    on.set()
+    asyncio.run(
+        run_events(
+            a,
+            [
+                overheard("tell me a story"),
+                0.2,
+                overheard("Once upon a time the moon Lyra stop", while_speaking=True),
+                0.5,
+            ],
+        )
+    )
+    assert speaker.cut == ["Once upon a time the moon grew lonely."]
+    assert "More story." not in speaker.finished
+    assert a.requests == ["tell me a story"]
+
+
+class ErrorAfterInterrupt(FakeBrain):
+    """Like the real Agent: an interrupted session still sends an error line."""
+
+    async def ask(self, text):
+        self.asked.append(text)
+        self._interrupted.clear()
+        try:
+            await asyncio.wait_for(self._interrupted.wait(), 1.0)
+        except TimeoutError:
+            yield "Finished."
+            return
+        yield "(Something went wrong: result_type=user)"
+
+
+def test_a_stopped_turn_never_speaks_what_the_session_sends_afterwards():
+    brain = ErrorAfterInterrupt()
+    a, on, _ = make_listening([brain])
+    on.set()
+    asyncio.run(run_events(a, [overheard("do a long thing"), 0.05, overheard("stop"), 0.2]))
+    assert a.spoken == []
+
+
+def test_stopped_turn_in_normal_mode_is_silent_too():
+    from tests.test_voice_loop import wake
+
+    brain = ErrorAfterInterrupt()
+    a, _, _ = make_listening([brain])
+    asyncio.run(run_events(a, [wake("do a long thing"), 0.05, wake("stop"), 0.2]))
+    assert a.spoken == []
+
+
+def test_stop_in_listen_mode_doesnt_hold_up_the_next_event():
+    class SlowToStop(FakeBrain):
+        async def interrupt(self):
+            self.interrupts += 1
+            await asyncio.sleep(1.0)  # a session taking its time to wind down
+
+    a, on, _ = make_listening([SlowToStop(["Done."], delay=2.0)])
+    on.set()
+
+    async def go():
+        q = asyncio.Queue()
+        runner = asyncio.create_task(a.run(q))
+        q.put_nowait(overheard("long task"))
+        await asyncio.sleep(0.05)
+        q.put_nowait(overheard("stop"))
+        q.put_nowait(Command("listen"))  # Ctrl+L off right after
+        await asyncio.sleep(0.2)
+        off_quickly = not on.is_set()
+        q.put_nowait(EarClosed())
+        await runner
+        return off_quickly
+
+    assert asyncio.run(go()), "Ctrl+L off waited for the stop to finish"
+
+
+def test_barge_in_check_only_looks_at_the_last_few_seconds():
+    listener = ear("Lyra stop")
+    stream = blocks((SPEECH, 300), (FIRE, 1), (SPEECH, 100))  # ~10 s of her echo first
+    heard = listener.listen_continuous(stream, lambda: True, None, lambda: True)
+    assert heard.named
+    assert listener.stt.heard_seconds[0] < 3.0
