@@ -8,6 +8,7 @@ authors = [{ name = "MahipaulN" }]
 dependencies = [
     "claude-agent-sdk>=0.2.190",
     "faster-whisper>=1.2.1",
+    "mss>=10.2.0",
     "numpy>=2.5.5",
     "nvidia-cublas-cu12>=12.4,<12.9 ; sys_platform == 'win32'",
     "nvidia-cudnn-cu12>=9.1,<10 ; sys_platform == 'win32'",
@@ -15,6 +16,7 @@ dependencies = [
     "pillow>=13.0.0",
     "piper-tts>=1.9.0",
     "psutil>=7.2.2",
+    "pycaw>=20260927",
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
     "pynput>=1.8.2",
@@ -23,6 +25,7 @@ dependencies = [
     "pywinauto>=0.6.9",
     "pyyaml>=6.0",
     "rich>=13.7",
+    "screen-brightness-control>=0.27.2",
     "sounddevice>=0.5.6",
 ]
 
