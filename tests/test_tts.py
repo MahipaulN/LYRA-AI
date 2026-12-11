@@ -86,6 +86,9 @@ def fake_sd(monkeypatch) -> list:
         ("# Title\n- one\n- two\n1. three", "Title one two three"),
         ("Code:\n```python\nprint(1)\n```\nok", "Code: ok"),
         ("   ", ""),
+        ("It's 23°C, today 17-30°C.", "It's 23 degrees, today 17 to 30 degrees."),
+        ("72 °F and 22 to 31°C", "72 degrees Fahrenheit and 22 to 31 degrees"),
+        ("wind 10 km/h", "wind 10 kilometres per hour"),
     ],
 )
 def test_clean_for_speech(raw, spoken):

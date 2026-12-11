@@ -40,6 +40,12 @@ def clean_for_speech(text: str) -> str:
     # headings and list bullets
     text = re.sub(r"^\s{0,3}(#{1,6}|[-*+]|\d+\.)\s+", "", text, flags=re.MULTILINE)
     text = re.sub(r"[*_~]{1,3}", "", text)  # bold / italic / strike
+    # units: "17-30°C" -> "17 to 30 degrees", "10 km/h" -> "10 kilometres per hour"
+    text = re.sub(r"(\d)\s*(?:-|–|to)\s*(-?\d+)\s*°", r"\1 to \2°", text)
+    text = re.sub(r"\s*°\s*C\b", " degrees", text)
+    text = re.sub(r"\s*°\s*F\b", " degrees Fahrenheit", text)
+    text = text.replace("°", " degrees")
+    text = re.sub(r"(\d)\s*km/h\b", r"\1 kilometres per hour", text)
     return " ".join(text.split())
 
 
